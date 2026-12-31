@@ -195,6 +195,7 @@ struct HomeView: View {
                     if store.history.isEmpty && store.favorites.isEmpty {
                         emptyState
                     }
+                    aboutCard
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -771,6 +772,35 @@ struct LibraryView: View {
             .background(MP.bg.ignoresSafeArea())
             .navigationBarHidden(true)
         }
+    }
+
+    private var aboutCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: "info.circle.fill").foregroundStyle(MP.pink)
+                Text("关于").font(.title3.weight(.bold))
+            }
+            Text("Music Player v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Link(destination: URL(string: "https://github.com/suisui9527/music-player")!) {
+                HStack {
+                    Image(systemName: "arrow.down.circle.fill")
+                    Text("GitHub 仓库 · 下载更新")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption)
+                }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 14).frame(height: 44)
+                .background(MP.gradient).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            Text("github.com/suisui9527/music-player")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .background(MP.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(MP.cardStroke, lineWidth: 1))
     }
 
     private var profileHeader: some View {
