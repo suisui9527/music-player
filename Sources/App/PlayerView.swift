@@ -51,7 +51,7 @@ struct PlayerView: View {
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.vertical, 16)
+            .padding(.vertical, 10)
         }
         .preferredColorScheme(.dark)
     }
@@ -92,7 +92,7 @@ struct PlayerView: View {
         HStack {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down")
-                    .font(.headline.weight(.semibold))
+                    .font(.headline.weight(.semibold)).foregroundStyle(.white)
                     .frame(width: 36, height: 36)
                     .background(Color.white.opacity(0.08))
                     .clipShape(Circle())
@@ -116,12 +116,12 @@ struct PlayerView: View {
         ZStack(alignment: .topTrailing) {
             VinylDisc(cover: player.current?.cover, isPlaying: player.isPlaying,
                       accent: palette[0])
-                .frame(width: 300, height: 300)
+                .frame(width: 262, height: 262)
                 .frame(maxWidth: .infinity)
             tonearm
                 .offset(x: -18, y: -6)
         }
-        .padding(.top, 18)
+        .padding(.top, 8)
     }
 
     private var tonearm: some View {
@@ -159,7 +159,7 @@ struct PlayerView: View {
             }
         }
         .frame(height: 26)
-        .padding(.top, 22)
+        .padding(.top, 14)
         .animation(.easeInOut(duration: 0.3), value: idx)
     }
 
@@ -314,7 +314,7 @@ struct PlayerView: View {
             .buttonStyle(.plain)
             Spacer()
             Button { player.previous() } label: {
-                Image(systemName: "backward.fill").font(.system(size: 30))
+                Image(systemName: "backward.fill").font(.system(size: 32)).foregroundStyle(.white)
             }
             .buttonStyle(.plain)
             Spacer()
@@ -331,7 +331,7 @@ struct PlayerView: View {
             .buttonStyle(.plain)
             Spacer()
             Button { player.next() } label: {
-                Image(systemName: "forward.fill").font(.system(size: 30))
+                Image(systemName: "forward.fill").font(.system(size: 32)).foregroundStyle(.white)
             }
             .buttonStyle(.plain)
             Spacer()
@@ -342,7 +342,7 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.vertical, 16)
+        .padding(.vertical, 8)
     }
 
     private var themePicker: some View {

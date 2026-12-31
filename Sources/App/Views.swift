@@ -85,7 +85,7 @@ struct ContentView: View {
                     .padding(.bottom, 50)
             }
         }
-        .sheet(isPresented: $showPlayer) { PlayerView() }
+        .sheet(isPresented: $showPlayer) { PlayerView().presentationDetents([.large]) }
         .alert("播放出错", isPresented: Binding(
             get: { player.errorMessage != nil },
             set: { if !$0 { player.errorMessage = nil } })
