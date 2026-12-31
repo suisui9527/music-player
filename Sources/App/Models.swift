@@ -35,9 +35,9 @@ struct SourcePlugin: Identifiable, Codable {
 }
 
 enum LyricTheme: String, CaseIterable, Identifiable {
-    case vivid = "C 炫彩"
-    case classic = "A 原味"
-    case minimal = "B 极简"
+    case vivid = "炫彩"
+    case classic = "原味"
+    case minimal = "极简"
     var id: String { rawValue }
 }
 
