@@ -32,6 +32,19 @@ final class Player: ObservableObject {
     /// CI 截图 mock 模式：冻结进度/歌词位置，时间观察器不打扰画面
     var mockFrozen = false
 
+    // MARK: - 下 5 首预加载缓存（只缓存链接/歌词/封面，不存音频文件）
+    private struct PreloadEntry {
+        let urlString: String
+        let headers: [String: String]
+        let lyrics: [LyricLine]
+        let quality: String
+        let sourceId: String
+        let expiresAt: Date
+    }
+    private var preloadCache: [String: PreloadEntry] = [:]
+    private var preloadTask: Task<Void, Never>?
+    private var preloadGeneration = 0
+
     private let avPlayer = AVPlayer()
     private var timeObserver: Any?
     weak var store: SourceStore?
@@ -69,6 +82,7 @@ final class Player: ObservableObject {
     // MARK: - 播放控制
 
     func play(song: Song, in list: [Song]) {
+        cancelPreload(keepKeys: Set(list.map(\.uniqueKey)))
         queue = list
         index = list.firstIndex(where: { $0.uniqueKey == song.uniqueKey }) ?? 0
         Task { await loadCurrent() }
@@ -133,6 +147,23 @@ final class Player: ObservableObject {
         currentTime = resumeAt
         duration = song.duration ?? 0
         lyrics = []
+        // 预加载命中：直接用缓存链接/歌词，不再等解析
+        if let hit = preloadCache[song.uniqueKey],
+           hit.expiresAt > Date(), hit.quality == quality,
+           hit.sourceId == song.sourceId {
+            preloadCache.removeValue(forKey: song.uniqueKey)
+            do {
+                try startPlayback(song: song, urlString: hit.urlString,
+                                  headers: hit.headers, store: store,
+                                  runtime: runtime, generation: generation,
+                                  resumeAt: resumeAt, autoplay: autoplay,
+                                  prefetchedLyrics: hit.lyrics)
+                failedKeys.remove(song.uniqueKey)
+                return
+            } catch {
+                // 缓存链接失效则落到正常解析流程
+            }
+        }
         let resolveStart = Date()
         do {
             let (urlString, headers) = try await runtime.playURL(song: song, quality: quality)
@@ -161,7 +192,8 @@ final class Player: ObservableObject {
     private func startPlayback(song: Song, urlString: String, headers: [String: String],
                                store: SourceStore, runtime: SourceRuntime,
                                generation: Int, resumeAt: Double = 0,
-                               autoplay: Bool = true) throws {
+                               autoplay: Bool = true,
+                               prefetchedLyrics: [LyricLine]? = nil) throws {
         guard let url = URL(string: urlString) else {
             throw SourceError.script("播放地址无效")
         }
@@ -186,10 +218,69 @@ final class Player: ObservableObject {
         duration = song.duration ?? 0
         store.addHistory(song)
         updateNowPlaying(song: song)
-        Task { @MainActor in
-            if let lrc = await runtime.lyric(song: song), generation == loadGeneration {
-                lyrics = LRCParser.parse(lrc)
+        if let prefetchedLyrics {
+            lyrics = prefetchedLyrics
+        } else {
+            Task { @MainActor in
+                if let lrc = await runtime.lyric(song: song), generation == loadGeneration {
+                    lyrics = LRCParser.parse(lrc)
+                }
             }
+        }
+        schedulePreload()
+    }
+
+    /// 播放开始后低优先级顺序预解析接下来 5 首（链接+歌词+封面），
+    /// 不阻塞当前播放；队列变化时取消旧任务。只存内存，10 分钟过期。
+    private func schedulePreload() {
+        preloadTask?.cancel()
+        preloadGeneration += 1
+        let generation = preloadGeneration
+        guard !repeatOne, queue.count > 1, let store else { return }
+        let upcoming: [Song] = (1...5).compactMap { offset in
+            let i = (index + offset) % queue.count
+            return i == index ? nil : queue[i]
+        }
+        let qualitySnapshot = quality
+        preloadTask = Task(priority: .utility) { @MainActor in
+            // 先让当前歌缓冲几秒，预加载不抢带宽
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            for song in upcoming {
+                if Task.isCancelled || generation != preloadGeneration { return }
+                if let e = preloadCache[song.uniqueKey], e.expiresAt > Date(),
+                   e.quality == qualitySnapshot { continue }
+                guard let plugin = store.plugins.first(where: { $0.id == song.sourceId }),
+                      let runtime = store.runtime(for: plugin) else { continue }
+                guard let (urlString, headers) = try? await runtime.playURL(
+                    song: song, quality: qualitySnapshot) else { continue }
+                if Task.isCancelled || generation != preloadGeneration { return }
+                var lines: [LyricLine] = []
+                if let lrc = await runtime.lyric(song: song) {
+                    lines = LRCParser.parse(lrc)
+                }
+                if let cover = song.cover, let url = URL(string: cover) {
+                    _ = await CoverImageCache.shared.image(for: url)
+                }
+                if Task.isCancelled || generation != preloadGeneration { return }
+                preloadCache[song.uniqueKey] = PreloadEntry(
+                    urlString: urlString, headers: headers, lyrics: lines,
+                    quality: qualitySnapshot, sourceId: song.sourceId,
+                    expiresAt: Date().addingTimeInterval(600))
+                // 顺手清过期项，缓存不膨胀
+                preloadCache = preloadCache.filter { $0.value.expiresAt > Date() }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+    }
+
+    private func cancelPreload(keepKeys: Set<String>? = nil) {
+        preloadTask?.cancel()
+        preloadTask = nil
+        preloadGeneration += 1
+        if let keepKeys {
+            preloadCache = preloadCache.filter { keepKeys.contains($0.key) }
+        } else {
+            preloadCache.removeAll()
         }
     }
 
@@ -319,6 +410,7 @@ final class Player: ObservableObject {
         let removed = queue[i]
         let wasCurrent = i == index
         queue.remove(at: i)
+        cancelPreload(keepKeys: Set(queue.map(\.uniqueKey)))
         if queue.isEmpty {
             stopPlayback()
         } else if wasCurrent {
@@ -341,11 +433,13 @@ final class Player: ObservableObject {
     }
 
     func clearQueue() {
+        cancelPreload()
         queue = []
         stopPlayback()
     }
 
     private func stopPlayback() {
+        cancelPreload()
         loadGeneration += 1
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
@@ -364,6 +458,7 @@ final class Player: ObservableObject {
     func setQuality(_ q: String) {
         guard q != quality else { return }
         quality = q
+        cancelPreload()
         UserDefaults.standard.set(q, forKey: "defaultQuality")
         guard current != nil, !isLoading else {
             showToast("音质已切到 \(q)")
