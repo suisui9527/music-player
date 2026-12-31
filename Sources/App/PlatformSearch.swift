@@ -80,7 +80,7 @@ enum PlatformSearch {
             let album = item["al"] as? [String: Any]
             let albumName = album?["name"] as? String
             let albumId = (album?["id"] as? NSNumber)?.stringValue
-            let cover = album?["picUrl"] as? String
+            let cover = (album?["picUrl"] as? String)?.replacingOccurrences(of: "http://", with: "https://")
             let duration = ((item["dt"] as? NSNumber)?.doubleValue ?? 0) / 1000
             var types: [String: Any] = [:]
             if item["l"] != nil { types["128k"] = [String: Any]() }

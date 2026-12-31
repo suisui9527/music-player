@@ -189,7 +189,7 @@ struct PlayerView: View {
             Circle()
                 .fill(RadialGradient(colors: [.white, .gray],
                                      center: .center, startRadius: 2, endRadius: 16))
-                .frame(width: 30, height: 30)
+                .frame(width: 22, height: 22)
                 .shadow(color: .black.opacity(0.5), radius: 5)
             Circle().fill(MP.pink).frame(width: 9, height: 9)
                 .offset(y: 124)
