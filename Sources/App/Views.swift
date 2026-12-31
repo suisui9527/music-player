@@ -1062,7 +1062,7 @@ struct SearchView: View {
     }
 
     private func search() async {
-        let kw = keyword.trimmingCharacters(in: .whitespaces)
+        let kw = keyword.trimmingCharacters(in: .whitespaces).components(separatedBy: .whitespaces).filter{!$0.isEmpty}.joined(separator: " ")
         guard !kw.isEmpty else { return }
         fieldFocused = false
         // 零音源搜了也白搜，别误导成「没搜到」：直接指路导入
@@ -1079,6 +1079,8 @@ struct SearchView: View {
         results = r.songs
         errors = r.errors
         searching = false
+        if results.isEmpty && !errors.isEmpty { player.showToast("网络不太稳，已保留输入，点搜索重试") }
+        else if results.isEmpty { player.showToast("没找到，换个歌名或歌手试试") }
     }
 }
 
