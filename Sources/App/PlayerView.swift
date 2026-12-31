@@ -483,7 +483,6 @@ struct PlayerView: View {
                         .foregroundStyle(store.isFavorite(song) ? MP.pink : .white.opacity(0.85))
                 }
                 .buttonStyle(.plain)
-                TagPill(text: song.sourceName)
             }
             Spacer()
             Menu {
