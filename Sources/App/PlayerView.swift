@@ -46,6 +46,8 @@ struct PlayerView: View {
     private func portraitLayout(width w: CGFloat, height h: CGFloat) -> some View {
         let compact = h < 750
         let disc = max(196, min(w * 0.72, h * 0.34, 320))
+        let pad: CGFloat = w > 600 ? 40 : 24
+        let contentW = max(240, min(w, 680) - pad * 2)
         return VStack(spacing: 0) {
             header
             Spacer(minLength: compact ? 4 : 10)
@@ -69,15 +71,15 @@ struct PlayerView: View {
                     .padding(.top, 4)
             }
         }
-        .padding(.horizontal, w > 600 ? 40 : 24)
+        .frame(width: contentW)
         .padding(.vertical, compact ? 6 : 10)
-        .frame(maxWidth: 680)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// 横屏（iPhone 横置 / iPad 横置）：左唱片，右信息与控制
     private func landscapeLayout(width w: CGFloat, height h: CGFloat) -> some View {
         let disc = max(196, min(h * 0.74, w * 0.38, 360))
+        let rightW = max(260, min(560, w - disc - 28 - 64))
         return HStack(spacing: 28) {
             discArea(diameter: disc, expand: false)
                 .contentShape(Rectangle())
@@ -102,7 +104,7 @@ struct PlayerView: View {
                         .padding(.top, 4)
                 }
             }
-            .frame(maxWidth: 560)
+            .frame(width: rightW)
         }
         .padding(.horizontal, 32)
         .padding(.vertical, 10)
@@ -207,10 +209,7 @@ struct PlayerView: View {
         let idx = player.currentLyricIndex
         Group {
             if idx >= 0, idx < player.lyrics.count {
-                Text(player.lyrics[idx].text)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1)
+                previewLine(player.lyrics[idx].text)
             } else {
                 Text(player.lyrics.isEmpty ? "点唱片看歌词" : (player.current?.album ?? ""))
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -222,21 +221,56 @@ struct PlayerView: View {
         .animation(.easeInOut(duration: 0.3), value: idx)
     }
 
+    /// 唱片下当前行预览，跟随主题（高度固定 26，切换不跳版）
+    @ViewBuilder
+    private func previewLine(_ text: String) -> some View {
+        switch theme {
+        case .vivid:
+            Text(text)
+                .font(.system(size: 19, weight: .heavy))
+                .foregroundStyle(LinearGradient(
+                    colors: [.white, Color(red: 0.99, green: 0.9, blue: 0.54)],
+                    startPoint: .leading, endPoint: .trailing))
+                .shadow(color: palette[0].opacity(0.6), radius: 10)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        case .classic:
+            Text(text)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(1).minimumScaleFactor(0.7)
+        case .minimal:
+            Text(text)
+                .font(.system(size: 15, weight: .light))
+                .tracking(2)
+                .foregroundStyle(.white.opacity(0.55))
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+    }
+
     // MARK: - 歌词（C 炫彩大字默认，A/B 可切换）
 
     @ViewBuilder
     private func lyricsArea(width w: CGFloat) -> some View {
         if player.lyrics.isEmpty {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 CoverThumb(cover: player.current?.cover,
-                           size: max(160, min(w * 0.58, 250)), corner: 20)
+                           size: max(140, min(w * 0.46, 210)), corner: 20)
                     .shadow(color: palette[0].opacity(0.5), radius: 34)
-                Text("这个音源没有歌词").foregroundStyle(.secondary)
-                Text("点任意处回唱片").font(.caption).foregroundStyle(.secondary)
+                // 无歌词也用当前主题渲染歌名，切换风格立刻可见
+                currentLine(player.current?.title ?? "歌词", width: w)
+                    .multilineTextAlignment(theme == .classic ? .leading : .center)
+                    .frame(maxWidth: .infinity,
+                           alignment: theme == .classic ? .leading : .center)
+                    .frame(height: 96)
+                Text("这个音源没有歌词 · 点任意处回唱片")
+                    .font(.caption).foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity)
+            .animation(.easeInOut(duration: 0.3), value: theme)
         } else {
             let idx = player.currentLyricIndex
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: theme == .classic ? .leading : .center,
+                   spacing: theme == .minimal ? 20 : 16) {
                 if idx > 1 {
                     Text(player.lyrics[idx - 2].text)
                         .font(.system(size: 16, weight: .medium))
@@ -245,7 +279,7 @@ struct PlayerView: View {
                 if idx > 0 {
                     Text(player.lyrics[idx - 1].text)
                         .font(.system(size: theme == .minimal ? 15 : (w < 380 ? 16 : 19), weight: .medium))
-                        .foregroundStyle(.white.opacity(0.32))
+                        .foregroundStyle(.white.opacity(theme == .minimal ? 0.22 : 0.32))
                 }
                 if idx >= 0, idx < player.lyrics.count {
                     currentLine(player.lyrics[idx].text, width: w)
@@ -257,7 +291,7 @@ struct PlayerView: View {
                 if idx + 1 < player.lyrics.count {
                     Text(player.lyrics[idx + 1].text)
                         .font(.system(size: theme == .minimal ? 15 : (w < 380 ? 16 : 19), weight: .medium))
-                        .foregroundStyle(.white.opacity(0.32))
+                        .foregroundStyle(.white.opacity(theme == .minimal ? 0.22 : 0.32))
                 }
                 if idx + 2 < player.lyrics.count {
                     Text(player.lyrics[idx + 2].text)
@@ -265,8 +299,11 @@ struct PlayerView: View {
                         .foregroundStyle(.white.opacity(0.18))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity,
+                   alignment: theme == .classic ? .leading : .center)
+            .multilineTextAlignment(theme == .classic ? .leading : .center)
             .animation(.easeInOut(duration: 0.35), value: idx)
+            .animation(.easeInOut(duration: 0.3), value: theme)
         }
     }
 
@@ -282,17 +319,21 @@ struct PlayerView: View {
                              Color(red: 0.99, green: 0.9, blue: 0.54)],
                     startPoint: .leading, endPoint: .trailing))
                 .shadow(color: palette[0].opacity(0.65), radius: 18)
+                .multilineTextAlignment(.center)
                 .lineSpacing(6)
         case .classic:
             Text(text)
-                .font(.system(size: max(23, min(w * 0.08, 34)), weight: .bold))
+                .font(.system(size: max(22, min(w * 0.075, 32)), weight: .semibold))
+                .foregroundStyle(.white)
                 .minimumScaleFactor(0.65)
                 .lineSpacing(5)
         case .minimal:
             Text(text)
-                .font(.system(size: max(20, min(w * 0.064, 27)), weight: .semibold))
+                .font(.system(size: max(18, min(w * 0.055, 24)), weight: .light))
+                .tracking(3)
+                .foregroundStyle(.white.opacity(0.6))
                 .minimumScaleFactor(0.65)
-                .lineSpacing(4)
+                .lineSpacing(8)
         }
     }
 
@@ -421,6 +462,8 @@ struct PlayerView: View {
             }
         }
         .pickerStyle(.segmented)
+        .frame(maxWidth: .infinity)
+        .frame(height: 32)
     }
 }
 
