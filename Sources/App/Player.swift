@@ -17,6 +17,8 @@ final class Player: ObservableObject {
     @Published var repeatOne = false
     @Published var shuffle = false
     @Published var errorMessage: String?
+    /// CI 截图 mock 模式：冻结进度/歌词位置，时间观察器不打扰画面
+    var mockFrozen = false
 
     private let avPlayer = AVPlayer()
     private var timeObserver: Any?
@@ -36,7 +38,7 @@ final class Player: ObservableObject {
             forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
         ) { [weak self] time in
             Task { @MainActor in
-                guard let self, !self.isLoading else { return }
+                guard let self, !self.isLoading, !self.mockFrozen else { return }
                 self.currentTime = time.seconds.isFinite ? time.seconds : 0
                 if let d = self.avPlayer.currentItem?.duration.seconds, d.isFinite {
                     self.duration = d

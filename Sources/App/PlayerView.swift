@@ -7,7 +7,7 @@ struct PlayerView: View {
     @AppStorage("lyricTheme") private var themeRaw = LyricTheme.vivid.rawValue
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
-    @State private var showLyrics = false
+    @State private var showLyrics = MockSeed.opensLyrics
 
     private var theme: LyricTheme { LyricTheme(rawValue: themeRaw) ?? .vivid }
 

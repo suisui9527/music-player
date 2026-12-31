@@ -97,6 +97,12 @@ struct ContentView: View {
             Text(player.errorMessage ?? "")
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            // CI mock 模式直接打开播放页（初始 true 在部分 iOS 版本不弹 sheet，故异步置位）
+            if MockSeed.opensPlayer {
+                DispatchQueue.main.async { showPlayer = true }
+            }
+        }
     }
 }
 

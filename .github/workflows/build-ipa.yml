@@ -29,3 +29,122 @@ jobs:
         with:
           name: MusicPlayer-unsigned.ipa
           path: MusicPlayer-unsigned.ipa
+
+  # 布局回归截图：模拟器里用 mock 数据打开首页/播放页/歌词页并截图。
+  # 独立 job + continue-on-error：截图失败绝不挡 IPA 交付，但 artifact 里能看到问题。
+  screenshots:
+    runs-on: macos-latest
+    needs: build
+    continue-on-error: true
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Pick iPhone simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re, subprocess
+
+          data = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "--json"]))
+
+          def runtime_version(key):
+              m = re.search(r"iOS-(\d+)-(\d+)", key)
+              return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+          # 最新 iOS runtime 优先；同 runtime 内优先标准尺寸 iPhone（非 Pro Max，
+          # 更容易暴露溢出），SE 单独挑出来做小屏压力测试。
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devices:
+                  if d.get("isAvailable") and d.get("name", "").startswith("iPhone"):
+                      candidates.append((runtime_version(runtime), d))
+          if not candidates:
+              raise SystemExit("no available iPhone simulator")
+          latest = max(v for v, _ in candidates)
+          pool = [d for v, d in candidates if v == latest]
+
+          def rank(d):
+              name = d["name"]
+              if "SE" in name:
+                  return 3
+              if "Pro Max" in name or "Plus" in name:
+                  return 2
+              if "Pro" in name:
+                  return 1
+              return 0
+
+          pool.sort(key=lambda d: (rank(d), d["name"]))
+          main = pool[0]
+          se = next((d for d in pool if "SE" in d["name"]), None)
+          print(f"udid={main['udid']}")
+          print(f"name={main['name']}")
+          print(f"se_udid={se['udid'] if se else ''}")
+          print(f"se_name={se['name'] if se else ''}")
+          PY
+      - name: Boot simulator and build for simulator
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          SIM_NAME: ${{ steps.sim.outputs.name }}
+        run: |
+          set -euo pipefail
+          echo "Simulator: $SIM_NAME ($UDID)"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild -project FoliaPlayer.xcodeproj -scheme FoliaPlayer \
+            -sdk iphonesimulator -configuration Debug \
+            -destination "id=$UDID" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            SYMROOT=$PWD/build-sim build
+      - name: Install and screenshot (home / player / lyrics)
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          SE_UDID: ${{ steps.sim.outputs.se_udid }}
+        run: |
+          set -euo pipefail
+          APP=$(find build-sim -name 'FoliaPlayer.app' -type d | head -1)
+          echo "App: $APP"
+          mkdir -p screenshots
+          BUNDLE_ID=app.boss.musicplayer
+
+          shoot() {  # $1=udid $2=launch-arg $3=output-name
+            xcrun simctl terminate "$1" "$BUNDLE_ID" >/dev/null 2>&1 || true
+            xcrun simctl launch "$1" "$BUNDLE_ID" "$2"
+            sleep 5
+            xcrun simctl io "$1" screenshot "screenshots/$3.png"
+            echo "shot screenshots/$3.png"
+          }
+
+          xcrun simctl install "$UDID" "$APP"
+          # 干净的状态栏（失败不挡截图）
+          xcrun simctl status_bar "$UDID" override \
+            --time "9:41" --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+          shoot "$UDID" -mockHome home
+          shoot "$UDID" -mockPlayer player-disc
+          shoot "$UDID" -mockLyrics player-lyrics
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+
+          # 小屏压力测试：有 SE 就在 SE 上再拍播放页/歌词页（溢出最容易在这里现形）
+          if [ -n "$SE_UDID" ] && [ "$SE_UDID" != "$UDID" ]; then
+            xcrun simctl boot "$SE_UDID" || true
+            xcrun simctl bootstatus "$SE_UDID" -b
+            xcrun simctl install "$SE_UDID" "$APP"
+            shoot "$SE_UDID" -mockPlayer player-disc-se
+            shoot "$SE_UDID" -mockLyrics player-lyrics-se
+            xcrun simctl terminate "$SE_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+          fi
+          ls -la screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots/*.png
+          if-no-files-found: warn
