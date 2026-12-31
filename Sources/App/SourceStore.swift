@@ -5,6 +5,7 @@ final class SourceStore: ObservableObject {
     @Published var plugins: [SourcePlugin] = []
     @Published var favorites: [Song] = []
     @Published var history: [Song] = []
+    @Published var playlists: [Playlist] = []
     private var runtimes: [String: SourceRuntime] = [:]
 
     private var baseDir: URL {
@@ -34,6 +35,8 @@ final class SourceStore: ObservableObject {
            let v = try? dec.decode([Song].self, from: d) { favorites = v }
         if let d = try? Data(contentsOf: baseDir.appendingPathComponent("history.json")),
            let v = try? dec.decode([Song].self, from: d) { history = v }
+        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("playlists.json")),
+           let v = try? dec.decode([Playlist].self, from: d) { playlists = v }
     }
 
     private func save() {
@@ -46,6 +49,9 @@ final class SourceStore: ObservableObject {
         }
         if let d = try? enc.encode(history) {
             try? d.write(to: baseDir.appendingPathComponent("history.json"), options: .atomic)
+        }
+        if let d = try? enc.encode(playlists) {
+            try? d.write(to: baseDir.appendingPathComponent("playlists.json"), options: .atomic)
         }
     }
 
@@ -203,5 +209,69 @@ final class SourceStore: ObservableObject {
         history.insert(song, at: 0)
         if history.count > 200 { history = Array(history.prefix(200)) }
         save()
+    }
+}
+
+// MARK: - 歌单
+
+extension SourceStore {
+    @discardableResult
+    func createPlaylist(name: String) -> Playlist {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let playlist = Playlist(id: UUID().uuidString,
+                                name: trimmed.isEmpty ? "未命名歌单" : trimmed,
+                                cover: nil, songs: [], createdAt: Date())
+        playlists.insert(playlist, at: 0)
+        save()
+        return playlist
+    }
+
+    func addPlaylist(name: String, cover: String?, songs: [Song]) {
+        playlists.insert(Playlist(id: UUID().uuidString, name: name, cover: cover,
+                                  songs: songs, createdAt: Date()), at: 0)
+        save()
+    }
+
+    func renamePlaylist(_ playlist: Playlist, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty,
+              let i = playlists.firstIndex(where: { $0.id == playlist.id }) else { return }
+        playlists[i].name = trimmed
+        save()
+    }
+
+    func deletePlaylist(_ playlist: Playlist) {
+        playlists.removeAll { $0.id == playlist.id }
+        save()
+    }
+
+    /// 加入歌单，已存在返回 false（不重复加）
+    @discardableResult
+    func addSong(_ song: Song, to playlist: Playlist) -> Bool {
+        guard let i = playlists.firstIndex(where: { $0.id == playlist.id }) else { return false }
+        guard !playlists[i].songs.contains(where: { $0.uniqueKey == song.uniqueKey })
+        else { return false }
+        playlists[i].songs.append(song)
+        if playlists[i].cover == nil { playlists[i].cover = song.cover }
+        save()
+        return true
+    }
+
+    func removeSong(_ song: Song, from playlist: Playlist) {
+        guard let i = playlists.firstIndex(where: { $0.id == playlist.id }) else { return }
+        playlists[i].songs.removeAll { $0.uniqueKey == song.uniqueKey }
+        save()
+    }
+
+    func playlist(id: String) -> Playlist? {
+        playlists.first(where: { $0.id == id })
+    }
+
+    /// 导入歌单时把歌曲挂到哪个音源：优先声明了该平台的启用 LX 音源，
+    /// 其次任意启用 LX 音源，最后任意启用音源。没有则 nil（提示先导入音源）。
+    func pluginForImport(platform: String) -> SourcePlugin? {
+        enabledPlugins.first { $0.isLX && ($0.lxSources ?? []).contains(platform) }
+            ?? enabledPlugins.first { $0.isLX }
+            ?? enabledPlugins.first
     }
 }

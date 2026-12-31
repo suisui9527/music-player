@@ -34,6 +34,15 @@ struct SourcePlugin: Identifiable, Codable {
     var isLX: Bool { kind == "lx" }
 }
 
+/// 本地歌单（自建或导入），歌曲快照存本地，播放时仍走导入的音源取链
+struct Playlist: Identifiable, Codable, Hashable {
+    var id: String
+    var name: String
+    var cover: String?
+    var songs: [Song]
+    var createdAt: Date
+}
+
 enum LyricTheme: String, CaseIterable, Identifiable {
     case vivid = "炫彩"
     case classic = "原味"

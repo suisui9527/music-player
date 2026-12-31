@@ -129,6 +129,8 @@ struct SongRow: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
     let song: Song
+    @State private var showNewPlaylist = false
+    @State private var newPlaylistName = ""
 
     private var isCurrent: Bool { player.current?.uniqueKey == song.uniqueKey }
     private var isFailed: Bool { player.failedKeys.contains(song.uniqueKey) }
@@ -183,6 +185,41 @@ struct SongRow: View {
         }
         .padding(.vertical, 5)
         .contentShape(Rectangle())
+        .contextMenu {
+            Menu {
+                ForEach(store.playlists) { playlist in
+                    Button {
+                        let added = store.addSong(song, to: playlist)
+                        player.showToast(added ? "已加入「\(playlist.name)」"
+                                               : "「\(playlist.name)」里已经有这首了")
+                    } label: {
+                        Label(playlist.name, systemImage: "music.note.list")
+                    }
+                }
+                if !store.playlists.isEmpty { Divider() }
+                Button { showNewPlaylist = true } label: {
+                    Label("新建歌单…", systemImage: "plus")
+                }
+            } label: {
+                Label("加入歌单", systemImage: "text.badge.plus")
+            }
+            Button {
+                store.toggleFavorite(song)
+            } label: {
+                Label(store.isFavorite(song) ? "取消收藏" : "收藏",
+                      systemImage: store.isFavorite(song) ? "heart.slash" : "heart")
+            }
+        }
+        .alert("新建歌单", isPresented: $showNewPlaylist) {
+            TextField("歌单名", text: $newPlaylistName)
+            Button("创建并加入") {
+                let playlist = store.createPlaylist(name: newPlaylistName)
+                _ = store.addSong(song, to: playlist)
+                player.showToast("已加入「\(playlist.name)」")
+                newPlaylistName = ""
+            }
+            Button("取消", role: .cancel) { newPlaylistName = "" }
+        }
     }
 
     private var subtitle: String {
@@ -353,9 +390,9 @@ struct HomeView: View {
             shortcutCard(icon: "clock.fill", title: "最近播放",
                          count: store.history.count, colors: [MP.violet, MP.gold],
                          action: goLibrary)
-            shortcutCard(icon: "puzzlepiece.extension.fill", title: "我的音源",
-                         count: store.enabledPlugins.count, unit: "个", colors: [MP.gold, MP.pink],
-                         action: goSources)
+            shortcutCard(icon: "music.note.list", title: "我的歌单",
+                         count: store.playlists.count, unit: "个", colors: [MP.gold, MP.pink],
+                         action: goLibrary)
         }
     }
 
@@ -791,12 +828,18 @@ struct LibraryView: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
     let goSearch: () -> Void
+    @State private var showNewPlaylist = false
+    @State private var newPlaylistName = ""
+    @State private var showImport = false
+    @State private var renameTarget: Playlist?
+    @State private var renameText = ""
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     profileHeader
+                    playlistsSection
                     if !store.favorites.isEmpty {
                         librarySection(title: "我喜欢", icon: "heart.fill",
                                        songs: store.favorites)
@@ -805,7 +848,8 @@ struct LibraryView: View {
                         librarySection(title: "最近播放", icon: "clock.arrow.circlepath",
                                        songs: store.history)
                     }
-                    if store.favorites.isEmpty && store.history.isEmpty {
+                    if store.favorites.isEmpty && store.history.isEmpty
+                        && store.playlists.isEmpty {
                         VStack(spacing: 12) {
                             Image(systemName: "heart.slash")
                                 .font(.system(size: 40)).foregroundStyle(.secondary)
@@ -835,6 +879,128 @@ struct LibraryView: View {
             }
             .background(MP.bg.ignoresSafeArea())
             .navigationBarHidden(true)
+            .sheet(isPresented: $showImport) { ImportPlaylistView() }
+            .alert("新建歌单", isPresented: $showNewPlaylist) {
+                TextField("歌单名", text: $newPlaylistName)
+                Button("创建") {
+                    _ = store.createPlaylist(name: newPlaylistName)
+                    newPlaylistName = ""
+                }
+                Button("取消", role: .cancel) { newPlaylistName = "" }
+            }
+            .alert("重命名歌单", isPresented: Binding(
+                get: { renameTarget != nil },
+                set: { if !$0 { renameTarget = nil } })
+            ) {
+                TextField("歌单名", text: $renameText)
+                Button("保存") {
+                    if let target = renameTarget {
+                        store.renamePlaylist(target, to: renameText)
+                    }
+                    renameTarget = nil
+                }
+                Button("取消", role: .cancel) { renameTarget = nil }
+            }
+        }
+    }
+
+    // MARK: - 我的歌单
+
+    private var playlistsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: "music.note.list").foregroundStyle(MP.pink)
+                Text("我的歌单").font(.title3.weight(.bold))
+                Text("\(store.playlists.count)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button { showImport = true } label: {
+                    Label("导入", systemImage: "square.and.arrow.down")
+                        .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
+                }
+                .buttonStyle(.plain)
+                Button { showNewPlaylist = true } label: {
+                    Label("新建", systemImage: "plus")
+                        .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
+                }
+                .buttonStyle(.plain)
+            }
+            if store.playlists.isEmpty {
+                VStack(spacing: 12) {
+                    Text("还没有歌单，新建一个，或导入网易云歌单链接")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 12) {
+                        Button { showNewPlaylist = true } label: {
+                            Text("新建歌单")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, 22).frame(height: 42)
+                                .background(MP.gradient).clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Button { showImport = true } label: {
+                            Text("导入歌单")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, 22).frame(height: 42)
+                                .background(MP.card).clipShape(Capsule())
+                                .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .padding(.horizontal, 16)
+                .background(MP.card)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(MP.cardStroke, lineWidth: 1))
+            } else {
+                List {
+                    ForEach(store.playlists) { playlist in
+                        NavigationLink {
+                            PlaylistDetailView(playlistId: playlist.id)
+                        } label: {
+                            HStack(spacing: 12) {
+                                PlaylistCover(playlist: playlist, size: 56)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(playlist.name)
+                                        .font(.body.weight(.semibold))
+                                        .lineLimit(1).truncationMode(.tail)
+                                    Text("\(playlist.songs.count) 首")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .listRowBackground(MP.card)
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                store.deletePlaylist(playlist)
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                        .swipeActions(edge: .leading) {
+                            Button {
+                                renameText = playlist.name
+                                renameTarget = playlist
+                            } label: {
+                                Label("重命名", systemImage: "pencil")
+                            }
+                            .tint(MP.violet)
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .scrollDisabled(true)
+                .frame(height: CGFloat(store.playlists.count) * 76)
+                .background(MP.card)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(MP.cardStroke, lineWidth: 1))
+            }
         }
     }
 

@@ -50,6 +50,8 @@ enum MockSeed {
             song("mock-4", "玻璃晴朗，橘子辉煌", "演示歌手", "远方来信", 265),
         ]
         store.favorites = Array(songs.prefix(3))
+        store.playlists = [Playlist(id: "mock-playlist", name: "演示歌单 · 夜晚慢歌",
+                                    cover: nil, songs: songs, createdAt: Date())]
         store.history = Array(songs.reversed())
 
         player.queue = songs

@@ -38,12 +38,12 @@ enum PlatformSearch {
         return obj
     }
 
-    private static func interval(_ seconds: Double) -> String {
+    static func interval(_ seconds: Double) -> String {
         let s = max(0, Int(seconds.rounded()))
         return String(format: "%02d:%02d", s / 60, s % 60)
     }
 
-    private static func makeSong(platform: String, plugin: SourcePlugin,
+    static func makeSong(platform: String, plugin: SourcePlugin,
                                  id: String, title: String, singer: String,
                                  album: String?, albumId: String?,
                                  duration: Double, cover: String?,
