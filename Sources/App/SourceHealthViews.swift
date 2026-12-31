@@ -193,8 +193,8 @@ struct OnboardingCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(MP.card)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
             .stroke(MP.pink.opacity(0.35), lineWidth: 1))
         }
     }

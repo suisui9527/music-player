@@ -483,7 +483,7 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                 .background(MP.gradient)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
             }
             .buttonStyle(.plain)
             .disabled(randomLoading)
@@ -504,8 +504,8 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                 .background(MP.card)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                     .stroke(MP.cardStroke, lineWidth: 1))
             }
             .buttonStyle(.plain)
@@ -587,8 +587,8 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
             .background(MP.card)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                 .stroke(MP.cardStroke, lineWidth: 1))
         }
         .buttonStyle(.plain)
@@ -620,8 +620,8 @@ struct HomeView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(MP.card)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                 .stroke(MP.cardStroke, lineWidth: 1))
         }
     }
@@ -652,8 +652,8 @@ private var aboutCard: some View {
         }
         .padding(16)
         .background(MP.card)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
             .stroke(MP.cardStroke, lineWidth: 1))
     }
 
@@ -683,8 +683,8 @@ private var aboutCard: some View {
         .padding(.vertical, 34)
         .padding(.horizontal, 20)
         .background(MP.card)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
             .stroke(MP.cardStroke, lineWidth: 1))
     }
 }
@@ -754,8 +754,8 @@ struct HotChartView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(MP.card)
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                                 .stroke(MP.cardStroke, lineWidth: 1))
                         }
                         .padding(.horizontal, 16)
@@ -1046,8 +1046,8 @@ struct SearchView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(MP.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                         .stroke(MP.cardStroke, lineWidth: 1))
                 }
                 .padding(.bottom, 110)
@@ -1247,8 +1247,8 @@ struct LibraryView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 36)
                         .background(MP.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                             .stroke(MP.cardStroke, lineWidth: 1))
                     }
                 }
@@ -1357,8 +1357,8 @@ struct LibraryView: View {
                 .padding(.vertical, 24)
                 .padding(.horizontal, 16)
                 .background(MP.card)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                     .stroke(MP.cardStroke, lineWidth: 1))
             } else {
                 List {
@@ -1405,8 +1405,8 @@ struct LibraryView: View {
                 .scrollDisabled(true)
                 .frame(height: CGFloat(store.playlists.count) * 76)
                 .background(MP.card)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                     .stroke(MP.cardStroke, lineWidth: 1))
             }
         }
@@ -1443,8 +1443,8 @@ struct LibraryView: View {
         }
         .padding(16)
         .background(MP.card)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
             .stroke(MP.cardStroke, lineWidth: 1))
     }
 
@@ -1530,8 +1530,8 @@ struct LibraryView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(MP.card)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                 .stroke(MP.cardStroke, lineWidth: 1))
             if managing {
                 Button {
