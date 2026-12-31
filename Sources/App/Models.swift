@@ -9,6 +9,8 @@ struct Song: Identifiable, Codable, Hashable {
     var cover: String?
     var sourceId: String
     var sourceName: String
+    /// LX 平台代码（wy/kw/tx/kg/mg/qs），自有格式音源为 nil。旧数据无此字段，解码兼容。
+    var platform: String?
     /// 原始字段 JSON，playUrl 时原样传回 JS 音源（里面可能有它需要的私有字段）
     var rawJSON: String
 
@@ -24,6 +26,12 @@ struct SourcePlugin: Identifiable, Codable {
     /// 导入时用户确认过的域名，运行时访问其他域名会被拦截
     var approvedDomains: [String]
     var importedAt: Date
+    /// "lx" = LX Music 自定义音源格式，nil/"own" = 自有格式。旧 plugins.json 无此字段。
+    var kind: String?
+    /// LX 音源 inited 声明的平台代码，如 ["wy","tx","kg","kw","mg","qs"]
+    var lxSources: [String]?
+
+    var isLX: Bool { kind == "lx" }
 }
 
 enum LyricTheme: String, CaseIterable, Identifiable {

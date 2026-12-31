@@ -139,6 +139,12 @@ struct SourcesView: View {
                                         .background(Color.blue.opacity(0.25))
                                         .clipShape(Capsule())
                                 }
+                                if plugin.isLX {
+                                    Text("LX").font(.caption2)
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(Color.purple.opacity(0.3))
+                                        .clipShape(Capsule())
+                                }
                                 Spacer()
                                 Toggle("", isOn: Binding(
                                     get: { plugin.enabled },
@@ -147,6 +153,11 @@ struct SourcesView: View {
                             }
                             Text("v\(plugin.version) · 访问域名：\(plugin.approvedDomains.joined(separator: "、"))")
                                 .font(.caption).foregroundStyle(.secondary)
+                            if plugin.isLX {
+                                let codes = plugin.lxSources ?? ["wy", "kw"]
+                                Text("平台：\(codes.map { PlatformSearch.platformName($0) }.joined(separator: "、"))（搜索已接：网易云、酷我）")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .onDelete { offsets in
@@ -200,7 +211,9 @@ struct SourcesView: View {
                 if let script = pendingScript {
                     let meta = SourceStore.parseMeta(script)
                     let domains = SourceStore.extractDomains(script)
-                    Text("\(meta.name) v\(meta.version)\n将访问：\(domains.isEmpty ? "（代码里没写死域名）" : domains.joined(separator: "、"))\n只导入你信任来源的 JS。")
+                    let typeLine = SourceStore.isLXScript(script)
+                        ? "类型：LX 音源（搜索走网易云/酷我，取链走这个 JS）\n" : ""
+                    Text("\(meta.name) v\(meta.version)\n\(typeLine)将访问：\(domains.isEmpty ? "（代码里没写死域名）" : domains.joined(separator: "、"))\n只导入你信任来源的 JS。")
                 }
             }
             .alert("导入失败", isPresented: Binding(

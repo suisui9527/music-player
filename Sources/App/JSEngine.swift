@@ -52,23 +52,40 @@ final class SourceRuntime {
           globalThis.source = module.exports;
         }
         """)
-        let hasSource = context.evaluateScript(
-            "!!(globalThis.source && typeof globalThis.source.search === 'function' && typeof globalThis.source.playUrl === 'function')"
-        )?.toBool() ?? false
-        if !hasSource {
-            throw SourceError.script("这个 JS 不是有效的音源：缺少 source.search / source.playUrl")
+        if plugin.isLX {
+            let hasHandler = context.evaluateScript(
+                "!!(globalThis.__lxHandlers && typeof globalThis.__lxHandlers.request === 'function')"
+            )?.toBool() ?? false
+            if !hasHandler {
+                throw SourceError.script("这个 LX 音源没有注册 request 处理器（on(EVENT_NAMES.request, ...)）")
+            }
+        } else {
+            let hasSource = context.evaluateScript(
+                "!!(globalThis.source && typeof globalThis.source.search === 'function' && typeof globalThis.source.playUrl === 'function')"
+            )?.toBool() ?? false
+            if !hasSource {
+                throw SourceError.script("这个 JS 不是有效的音源：缺少 source.search / source.playUrl")
+            }
         }
     }
 
     // MARK: - 宿主桥
 
     private func installBridge() {
-        let http: @convention(block) (String, String, String, String, String) -> Void =
-        { [weak self] callId, method, url, headersJSON, body in
+        let http: @convention(block) (String, String, String, String, String, Double) -> Void =
+        { [weak self] callId, method, url, headersJSON, body, timeoutMs in
             self?.performHTTP(callId: callId, method: method, url: url,
-                              headersJSON: headersJSON, body: body)
+                              headersJSON: headersJSON, body: body, timeoutMs: timeoutMs)
         }
         context.setObject(http, forKeyedSubscript: "__nativeHttp" as NSString)
+
+        let timer: @convention(block) (Int, Double) -> Void = { [weak self] id, ms in
+            guard let self else { return }
+            self.queue.asyncAfter(deadline: .now() + max(0, ms) / 1000) { [weak self] in
+                self?.context.evaluateScript("__fireTimer(\(id))")
+            }
+        }
+        context.setObject(timer, forKeyedSubscript: "__nativeTimer" as NSString)
 
         let result: @convention(block) (String, Bool, String) -> Void =
         { [weak self] callId, ok, payload in
@@ -116,7 +133,7 @@ final class SourceRuntime {
     }
 
     private func performHTTP(callId: String, method: String, url: String,
-                             headersJSON: String, body: String) {
+                             headersJSON: String, body: String, timeoutMs: Double = 15000) {
         func reply(ok: Bool, payload: String) {
             queue.async { [weak self] in
                 self?.context.evaluateScript(
@@ -131,7 +148,7 @@ final class SourceRuntime {
             reply(ok: false, payload: "域名未授权: \(host)（在音源管理里重新导入并确认）")
             return
         }
-        var req = URLRequest(url: u, timeoutInterval: 15)
+        var req = URLRequest(url: u, timeoutInterval: min(60, max(1, timeoutMs / 1000)))
         req.httpMethod = method
         if let data = headersJSON.data(using: .utf8),
            let headers = try? JSONDecoder().decode([String: String].self, from: data) {
@@ -143,8 +160,13 @@ final class SourceRuntime {
                 reply(ok: false, payload: error.localizedDescription); return
             }
             let text = String(data: data ?? Data(), encoding: .utf8) ?? ""
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let obj: [String: Any] = ["status": status, "text": text]
+            let httpResponse = response as? HTTPURLResponse
+            let status = httpResponse?.statusCode ?? 0
+            var headers: [String: String] = [:]
+            if let fields = httpResponse?.allHeaderFields {
+                for (k, v) in fields { headers["\(k)"] = "\(v)" }
+            }
+            let obj: [String: Any] = ["status": status, "text": text, "headers": headers]
             let json = (try? JSONSerialization.data(withJSONObject: obj))
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             reply(ok: true, payload: json)
@@ -159,7 +181,8 @@ final class SourceRuntime {
 
     // MARK: - 调用音源方法
 
-    func call(_ method: String, argsJSON: String) async throws -> String {
+    /// 在 JS 里跑一段 async 表达式，结果 JSON.stringify 后回传。expr 引用 callId 占位符 __CALL_ID__。
+    private func runAsync(_ expr: String) async throws -> String {
         let callId = UUID().uuidString
         return try await withCheckedThrowingContinuation { cont in
             var resumed = false
@@ -176,13 +199,12 @@ final class SourceRuntime {
             queue.async { [weak self] in
                 guard let self else { finish(.failure(SourceError.badResult)); return }
                 self.pending[callId] = finish
+                let body = expr.replacingOccurrences(of: "__CALL_ID__",
+                                                     with: Self.jsString(callId))
                 let script = """
                 (async () => {
                   try {
-                    const args = JSON.parse(\(Self.jsString(argsJSON)));
-                    const fn = globalThis.source[\(Self.jsString(method))];
-                    if (typeof fn !== 'function') throw new Error('音源没有 \(method) 方法');
-                    const r = await fn(...args);
+                    const r = await (\(body));
                     __nativeResult(\(Self.jsString(callId)), true,
                       JSON.stringify(r === undefined ? null : r));
                   } catch (e) {
@@ -198,6 +220,47 @@ final class SourceRuntime {
                 finish(.failure(SourceError.timeout))
             }
         }
+    }
+
+    func call(_ method: String, argsJSON: String) async throws -> String {
+        let expr = """
+        (async () => {
+          const args = JSON.parse(\(Self.jsString(argsJSON)));
+          const fn = globalThis.source && globalThis.source[\(Self.jsString(method))];
+          if (typeof fn !== 'function') throw new Error('音源没有 \(method) 方法');
+          return await fn(...args);
+        })()
+        """
+        return try await runAsync(expr)
+    }
+
+    /// LX 格式调用：handler({action, source, info})，infoJSON 是 info 对象的 JSON 文本。
+    func callLX(action: String, source: String, infoJSON: String) async throws -> String {
+        let expr = """
+        (async () => {
+          const handler = globalThis.__lxHandlers && globalThis.__lxHandlers.request;
+          if (typeof handler !== 'function') throw new Error('LX 音源没有 request 处理器');
+          const info = JSON.parse(\(Self.jsString(infoJSON)));
+          return await handler({ action: \(Self.jsString(action)),
+                                 source: \(Self.jsString(source)), info: info });
+        })()
+        """
+        return try await runAsync(expr)
+    }
+
+    /// LX 音源 inited 声明的平台代码；还没发 inited 时返回空数组。
+    var lxSourceCodes: [String] {
+        var codes: [String] = []
+        queue.sync {
+            let json = context.evaluateScript(
+                "JSON.stringify(Object.keys((globalThis.__lxInited && globalThis.__lxInited.sources) || {}))"
+            )?.toString() ?? "[]"
+            if let data = json.data(using: .utf8),
+               let list = try? JSONDecoder().decode([String].self, from: data) {
+                codes = list
+            }
+        }
+        return codes
     }
 
     func search(keyword: String, page: Int = 1) async throws -> [Song] {
@@ -222,6 +285,30 @@ final class SourceRuntime {
     }
 
     func playURL(song: Song, quality: String) async throws -> (url: String, headers: [String: String]) {
+        if plugin.isLX, let platform = song.platform {
+            // LX：musicUrl 取链。音质不可用时逐级降档重试。
+            var qualities = [quality]
+            for q in ["320k", "128k"] where !qualities.contains(q) { qualities.append(q) }
+            var lastError: Error = SourceError.script("音源没有返回播放地址")
+            for q in qualities {
+                do {
+                    let info = "{\"musicInfo\":\(song.rawJSON),\"type\":\(Self.jsString(q))}"
+                    let json = try await callLX(action: "musicUrl", source: platform, infoJSON: info)
+                    guard let data = json.data(using: .utf8) else { throw SourceError.badResult }
+                    if let s = try? JSONDecoder().decode(String.self, from: data), !s.isEmpty {
+                        return (s, [:])
+                    }
+                    if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let url = obj["url"] as? String, !url.isEmpty {
+                        return (url, obj["headers"] as? [String: String] ?? [:])
+                    }
+                    throw SourceError.script("音源没有返回播放地址")
+                } catch {
+                    lastError = error
+                }
+            }
+            throw lastError
+        }
         let args = "[\(song.rawJSON), \(Self.jsString(quality))]"
         let json = try await call("playUrl", argsJSON: args)
         guard let data = json.data(using: .utf8) else { throw SourceError.badResult }
@@ -236,6 +323,17 @@ final class SourceRuntime {
     }
 
     func lyric(song: Song) async -> String? {
+        // LX 歌词可能只在 musicUrl 之后才有缓存，Player 保证先取链后取词。
+        if plugin.isLX, let platform = song.platform {
+            let info = "{\"musicInfo\":\(song.rawJSON)}"
+            guard let json = try? await callLX(action: "lyric", source: platform, infoJSON: info),
+                  let data = json.data(using: .utf8) else { return nil }
+            if let s = try? JSONDecoder().decode(String.self, from: data) { return s }
+            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return obj["lyric"] as? String
+            }
+            return nil
+        }
         let args = "[\(song.rawJSON)]"
         guard let json = try? await call("lyric", argsJSON: args),
               let data = json.data(using: .utf8) else { return nil }
@@ -258,7 +356,7 @@ final class SourceRuntime {
         const r = JSON.parse(payload);
         let json = null;
         try { json = JSON.parse(r.text); } catch (e) {}
-        cb.resolve({ status: r.status, text: r.text, json: json });
+        cb.resolve({ status: r.status, text: r.text, json: json, headers: r.headers || {} });
       } catch (e) { cb.reject(e); }
     };
     function __http(method, url, options) {
@@ -268,7 +366,8 @@ final class SourceRuntime {
         globalThis.__httpCallbacks[id] = { resolve, reject };
         __nativeHttp(id, method, String(url),
           JSON.stringify(options.headers || {}),
-          options.body ? String(options.body) : '');
+          options.body ? String(options.body) : '',
+          Number(options.timeout) || 15000);
       });
     }
     globalThis.host = {
@@ -287,6 +386,157 @@ final class SourceRuntime {
         set: (k, v) => __storageSet(String(k), String(v)),
       },
       log: (m) => __log(String(m)),
+    };
+
+    // MARK: LX Music 自定义音源兼容层
+    globalThis.console = {
+      log: (...a) => __log(a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')),
+      info: (...a) => __log(a.join(' ')),
+      warn: (...a) => __log(a.join(' ')),
+      error: (...a) => __log(a.join(' ')),
+    };
+    globalThis.__timers = {};
+    globalThis.__timerSeq = 0;
+    globalThis.__fireTimer = function(id) {
+      const t = globalThis.__timers[id];
+      if (!t) return;
+      delete globalThis.__timers[id];
+      try { t.fn(...t.args); } catch (e) { __log('timer异常: ' + ((e && e.message) || e)); }
+    };
+    globalThis.setTimeout = function(fn, ms, ...args) {
+      const id = ++globalThis.__timerSeq;
+      globalThis.__timers[id] = { fn: fn, args: args };
+      __nativeTimer(id, Number(ms) || 0);
+      return id;
+    };
+    globalThis.clearTimeout = function(id) { delete globalThis.__timers[id]; };
+
+    const __B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    globalThis.btoa = function(s) {
+      s = String(s);
+      let out = '';
+      for (let i = 0; i < s.length; i += 3) {
+        const a = s.charCodeAt(i) & 255;
+        const b = i + 1 < s.length ? s.charCodeAt(i + 1) & 255 : 0;
+        const c = i + 2 < s.length ? s.charCodeAt(i + 2) & 255 : 0;
+        out += __B64[a >> 2] + __B64[((a & 3) << 4) | (b >> 4)];
+        out += i + 1 < s.length ? __B64[((b & 15) << 2) | (c >> 6)] : '=';
+        out += i + 2 < s.length ? __B64[c & 63] : '=';
+      }
+      return out;
+    };
+    globalThis.atob = function(s) {
+      s = String(s).replace(/[^A-Za-z0-9+/=]/g, '');
+      let out = '';
+      for (let i = 0; i < s.length; i += 4) {
+        const a = __B64.indexOf(s[i]);
+        const b = __B64.indexOf(s[i + 1]);
+        const c = s[i + 2] === '=' ? -1 : __B64.indexOf(s[i + 2]);
+        const d = s[i + 3] === '=' ? -1 : __B64.indexOf(s[i + 3]);
+        out += String.fromCharCode((a << 2) | (b >> 4));
+        if (c >= 0) out += String.fromCharCode(((b & 15) << 4) | (c >> 2));
+        if (d >= 0) out += String.fromCharCode(((c & 3) << 6) | d);
+      }
+      return out;
+    };
+    function __bufToString(buf, enc) {
+      let bin = '';
+      if (buf && buf.__bytes) {
+        for (const b of buf.__bytes) bin += String.fromCharCode(b);
+      } else {
+        bin = String(buf == null ? '' : buf);
+      }
+      enc = String(enc || 'utf-8').toLowerCase();
+      if (enc === 'base64') return globalThis.btoa(bin);
+      if (enc === 'hex') {
+        let h = '';
+        for (let i = 0; i < bin.length; i++) {
+          h += ('0' + bin.charCodeAt(i).toString(16)).slice(-2);
+        }
+        return h;
+      }
+      try { return decodeURIComponent(escape(bin)); } catch (e) { return bin; }
+    }
+    function __bufferFrom(str, enc) {
+      str = String(str == null ? '' : str);
+      enc = String(enc || 'utf-8').toLowerCase();
+      let bin;
+      if (enc === 'base64') bin = globalThis.atob(str);
+      else if (enc === 'hex') {
+        bin = '';
+        for (let i = 0; i + 1 < str.length; i += 2) {
+          bin += String.fromCharCode(parseInt(str.substr(i, 2), 16) || 0);
+        }
+      } else {
+        bin = unescape(encodeURIComponent(str));
+      }
+      const bytes = [];
+      for (let i = 0; i < bin.length; i++) bytes.push(bin.charCodeAt(i) & 255);
+      return {
+        __bytes: bytes,
+        length: bytes.length,
+        toString: function(e) { return __bufToString(this, e || 'utf-8'); },
+      };
+    }
+
+    globalThis.__lxHandlers = {};
+    globalThis.__lxInited = null;
+    globalThis.lx = {
+      EVENT_NAMES: { request: 'request', inited: 'inited', updateAlert: 'updateAlert' },
+      env: { platform: 'ios', version: '0.2.0' },
+      on: function(event, handler) { globalThis.__lxHandlers[event] = handler; },
+      send: function(event, data) {
+        if (event === 'inited') {
+          globalThis.__lxInited = data || null;
+        } else if (event === 'updateAlert') {
+          // 只记录，不自动下载新版 JS
+          __log('音源更新提示: ' + JSON.stringify(data || {}));
+        }
+      },
+      request: function(url, options, callback) {
+        if (typeof options === 'function') { callback = options; options = {}; }
+        options = options || {};
+        const headers = {};
+        for (const k of Object.keys(options.headers || {})) {
+          headers[k] = String(options.headers[k]);
+        }
+        let body = '';
+        if (options.form && typeof options.form === 'object') {
+          body = Object.keys(options.form)
+            .map(k => encodeURIComponent(k) + '=' + encodeURIComponent(options.form[k]))
+            .join('&');
+          if (!headers['Content-Type'] && !headers['content-type']) {
+            headers['Content-Type'] = 'application/x-www-form-urlencoded';
+          }
+        } else if (options.body != null) {
+          if (typeof options.body === 'string') {
+            body = options.body;
+          } else if (options.body.__bytes) {
+            body = __bufToString(options.body, 'utf-8');
+          } else {
+            body = JSON.stringify(options.body);
+            if (!headers['Content-Type'] && !headers['content-type']) {
+              headers['Content-Type'] = 'application/json';
+            }
+          }
+        }
+        __http(String(options.method || 'GET').toUpperCase(), url, {
+          headers: headers, body: body, timeout: options.timeout,
+        }).then(r => {
+          callback(null, {
+            statusCode: r.status,
+            headers: r.headers || {},
+            body: r.json != null ? r.json : r.text,
+          });
+        }).catch(e => callback(e instanceof Error ? e : new Error(String(e))));
+      },
+      utils: {
+        buffer: { from: __bufferFrom, bufToString: __bufToString },
+        crypto: {
+          md5: (s) => __md5(String(s)),
+          sha256: (s) => __sha256(String(s)),
+        },
+      },
     };
     """
 }

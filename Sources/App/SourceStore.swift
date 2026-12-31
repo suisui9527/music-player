@@ -69,29 +69,50 @@ final class SourceStore: ObservableObject {
         return set.sorted()
     }
 
+    /// LX Music 自定义音源格式检测
+    static func isLXScript(_ script: String) -> Bool {
+        script.contains("globalThis.lx") || script.contains("EVENT_NAMES")
+    }
+
     /// 读取 JS 里的 name/version（简单正则，不执行代码）
     static func parseMeta(_ script: String) -> (name: String, version: String) {
-        func grab(_ key: String) -> String? {
-            let pattern = key + #"\s*:\s*['"]([^'"]+)['"]"#
+        let ns = script as NSString
+        func grab(_ pattern: String) -> String? {
             guard let regex = try? NSRegularExpression(pattern: pattern),
                   let m = regex.firstMatch(in: script,
-                      range: NSRange(location: 0, length: (script as NSString).length))
+                      range: NSRange(location: 0, length: ns.length))
             else { return nil }
-            return (script as NSString).substring(with: m.range(at: 1))
+            return ns.substring(with: m.range(at: 1))
+                .trimmingCharacters(in: .whitespaces)
         }
-        return (grab("name") ?? "未命名音源", grab("version") ?? "1.0.0")
+        if isLXScript(script) {
+            // LX 头部注释：@name 星海音乐源 / @version v3.2.23
+            let name = grab(#"@name\s+([^\n\r*]+)"#) ?? "未命名 LX 音源"
+            var version = grab(#"@version\s+([^\n\r*]+)"#) ?? "1.0.0"
+            if version.hasPrefix("v") || version.hasPrefix("V") {
+                version = String(version.dropFirst())
+            }
+            return (name, version)
+        }
+        return (grab(#"name\s*:\s*['"]([^'"]+)['"]"#) ?? "未命名音源",
+                grab(#"version\s*:\s*['"]([^'"]+)['"]"#) ?? "1.0.0")
     }
 
     @discardableResult
     func addPlugin(script: String, isDemo: Bool = false) throws -> SourcePlugin {
         let meta = Self.parseMeta(script)
-        let plugin = SourcePlugin(
+        var plugin = SourcePlugin(
             id: UUID().uuidString, name: meta.name, version: meta.version,
             enabled: true, isDemo: isDemo,
-            approvedDomains: Self.extractDomains(script), importedAt: Date())
+            approvedDomains: Self.extractDomains(script), importedAt: Date(),
+            kind: Self.isLXScript(script) ? "lx" : "own", lxSources: nil)
         // 先试运行，确认是有效音源再落盘
         let storageURL = scriptsDir.appendingPathComponent(plugin.id + ".storage.json")
         let runtime = try SourceRuntime(plugin: plugin, script: script, storageURL: storageURL)
+        if plugin.isLX {
+            let codes = runtime.lxSourceCodes
+            plugin.lxSources = codes.isEmpty ? nil : codes
+        }
         try script.write(to: scriptsDir.appendingPathComponent(plugin.id + ".js"),
                          atomically: true, encoding: .utf8)
         plugins.append(plugin)
@@ -137,6 +158,22 @@ final class SourceStore: ObservableObject {
         var errors: [String] = []
         for plugin in enabledPlugins {
             guard let runtime = runtime(for: plugin) else { continue }
+            if plugin.isLX {
+                // LX JS 不搜索：播放器按它声明的平台做内置搜索，取链再交给 JS。
+                // inited 还没捕获到时默认 wy/kw；声明了但未接搜索的平台跳过。
+                let declared = runtime.lxSourceCodes
+                let platforms = (declared.isEmpty ? (plugin.lxSources ?? ["wy", "kw"]) : declared)
+                    .filter { PlatformSearch.supported.contains($0) }
+                for platform in platforms {
+                    do {
+                        songs += try await PlatformSearch.search(
+                            platform: platform, keyword: keyword, plugin: plugin)
+                    } catch {
+                        errors.append("\(PlatformSearch.platformName(platform))搜索：\(error.localizedDescription)")
+                    }
+                }
+                continue
+            }
             do {
                 songs += try await runtime.search(keyword: keyword)
             } catch {
