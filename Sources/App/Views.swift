@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 // MARK: - 设计系统（深色高级 + 粉金渐变，与玻璃音符图标一致）
 
 enum MP {
+    /// iPad 上内容最大宽度，居中显示，避免拉满全屏
+    static let contentMaxWidth: CGFloat = 760
     static let bg = Color(red: 0.039, green: 0.039, blue: 0.047)          // #0a0a0c
     static let card = Color.white.opacity(0.055)
     static let cardStroke = Color.white.opacity(0.08)
@@ -81,8 +83,10 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom) {
             if player.current != nil {
                 MiniPlayer { showPlayer = true }
+                    .frame(maxWidth: MP.contentMaxWidth)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 50)
+                    .frame(maxWidth: .infinity)
             }
         }
         .sheet(isPresented: $showPlayer) { PlayerView().presentationDetents([.large]) }
@@ -124,16 +128,19 @@ struct SongRow: View {
                 Text(song.title)
                     .font(.body.weight(isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? MP.pink : .primary)
-                    .lineLimit(1)
+                    .lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.85)
                 Text(subtitle)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .truncationMode(.tail).minimumScaleFactor(0.85)
             }
-            Spacer(minLength: 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
             TagPill(text: song.sourceName)
+                .fixedSize(horizontal: true, vertical: false)
             Button { store.toggleFavorite(song) } label: {
                 Image(systemName: store.isFavorite(song) ? "heart.fill" : "heart")
                     .font(.system(size: 16))
                     .foregroundStyle(store.isFavorite(song) ? MP.pink : .secondary)
+                    .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
         }
@@ -182,6 +189,8 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 110)
+                .frame(maxWidth: MP.contentMaxWidth)
+                .frame(maxWidth: .infinity)
             }
             .background(MP.bg.ignoresSafeArea())
             .navigationBarHidden(true)
@@ -206,6 +215,7 @@ struct HomeView: View {
                 Text("Music Player")
                     .font(.system(size: 27, weight: .heavy))
                     .foregroundStyle(MP.gradient)
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 Text("\(greeting)，今天想听点什么？")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
@@ -262,6 +272,7 @@ struct HomeView: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
                     Text("\(count) \(unit)").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -358,6 +369,8 @@ struct SearchView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
+            .frame(maxWidth: MP.contentMaxWidth)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(MP.bg.ignoresSafeArea())
             .navigationBarHidden(true)
         }
@@ -555,6 +568,8 @@ struct SourcesView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .frame(maxWidth: MP.contentMaxWidth)
+            .frame(maxWidth: .infinity)
             .background(MP.bg.ignoresSafeArea())
             .navigationTitle("音源")
             .fileImporter(isPresented: $showImporter,
@@ -678,6 +693,8 @@ struct LibraryView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 110)
+                .frame(maxWidth: MP.contentMaxWidth)
+                .frame(maxWidth: .infinity)
             }
             .background(MP.bg.ignoresSafeArea())
             .navigationBarHidden(true)
@@ -695,6 +712,7 @@ struct LibraryView: View {
                 Text("我的音乐").font(.title2.weight(.bold))
                 Text("收藏 \(store.favorites.count) 首 · 听过 \(store.history.count) 首 · 音源 \(store.enabledPlugins.count) 个")
                     .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
             Spacer()
         }
@@ -743,9 +761,11 @@ struct MiniPlayer: View {
                     CoverThumb(cover: song.cover, size: 42, corner: 8)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            .truncationMode(.tail).minimumScaleFactor(0.85)
                         Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .truncationMode(.tail).minimumScaleFactor(0.85)
                     }
-                    Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Button { player.toggle() } label: {
                         ZStack {
                             Circle().fill(MP.gradient).frame(width: 38, height: 38)
@@ -758,6 +778,8 @@ struct MiniPlayer: View {
                     .buttonStyle(.plain)
                     Button { player.next() } label: {
                         Image(systemName: "forward.fill").font(.title3)
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 38)
                     }
                     .buttonStyle(.plain)
                 }

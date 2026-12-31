@@ -25,35 +25,88 @@ struct PlayerView: View {
     }
 
     var body: some View {
-        ZStack {
-            blurredBackground
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let landscape = w > h
+            ZStack {
+                blurredBackground
+                if landscape {
+                    landscapeLayout(width: w, height: h)
+                } else {
+                    portraitLayout(width: w, height: h)
+                }
+            }
+            .frame(width: w, height: h)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    /// 竖屏：唱片直径随屏宽/屏高缩放，小屏（SE 667pt）也保证控制区完整可见
+    private func portraitLayout(width w: CGFloat, height h: CGFloat) -> some View {
+        let compact = h < 750
+        let disc = max(196, min(w * 0.72, h * 0.34, 320))
+        return VStack(spacing: 0) {
+            header
+            Spacer(minLength: compact ? 4 : 10)
+            if showLyrics {
+                lyricsArea(width: w)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = false } }
+            } else {
+                discArea(diameter: disc)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = true } }
+                currentLyricPreview
+            }
+            Spacer(minLength: compact ? 4 : 10)
+            actionRow
+            progress
+            controls(compact: compact)
+            if showLyrics {
+                themePicker
+                    .padding(.top, 4)
+            }
+        }
+        .padding(.horizontal, w > 600 ? 40 : 24)
+        .padding(.vertical, compact ? 6 : 10)
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 横屏（iPhone 横置 / iPad 横置）：左唱片，右信息与控制
+    private func landscapeLayout(width w: CGFloat, height h: CGFloat) -> some View {
+        let disc = max(196, min(h * 0.74, w * 0.38, 360))
+        return HStack(spacing: 28) {
+            discArea(diameter: disc, expand: false)
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
             VStack(spacing: 0) {
                 header
-                Spacer(minLength: 10)
+                Spacer(minLength: 4)
                 if showLyrics {
-                    lyricsArea
+                    lyricsArea(width: w * 0.5)
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = false } }
                 } else {
-                    discArea
-                        .contentShape(Rectangle())
-                        .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = true } }
                     currentLyricPreview
+                    Spacer(minLength: 4)
                 }
-                Spacer(minLength: 10)
                 actionRow
                 progress
-                controls
+                controls(compact: h < 500)
                 if showLyrics {
                     themePicker
                         .padding(.top, 4)
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 10)
+            .frame(maxWidth: 560)
         }
-        .preferredColorScheme(.dark)
+        .padding(.horizontal, 32)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - 背景：封面模糊 + 光晕
@@ -101,9 +154,10 @@ struct PlayerView: View {
             Spacer()
             VStack(spacing: 2) {
                 Text(player.current?.title ?? "")
-                    .font(.headline).lineLimit(1)
+                    .font(.headline).lineLimit(1).minimumScaleFactor(0.8)
                 Text(player.current?.artist ?? "")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             Spacer()
             Color.clear.frame(width: 36, height: 36)
@@ -112,19 +166,20 @@ struct PlayerView: View {
 
     // MARK: - 黑胶唱片（QQ 音乐标志性布局，点按切换歌词）
 
-    private var discArea: some View {
+    private func discArea(diameter: CGFloat, expand: Bool = true) -> some View {
         ZStack(alignment: .topTrailing) {
             VinylDisc(cover: player.current?.cover, isPlaying: player.isPlaying,
-                      accent: palette[0])
-                .frame(width: 262, height: 262)
-                .frame(maxWidth: .infinity)
-            tonearm
-                .offset(x: -18, y: -6)
+                      accent: palette[0], diameter: diameter)
+                .frame(width: diameter, height: diameter)
+            tonearm(scale: diameter / 262)
+                .offset(x: -diameter * 0.07, y: -6)
         }
-        .padding(.top, 8)
+        .frame(width: diameter, height: diameter)
+        .frame(maxWidth: expand ? .infinity : diameter)
+        .padding(.top, 4)
     }
 
-    private var tonearm: some View {
+    private func tonearm(scale: CGFloat) -> some View {
         ZStack(alignment: .top) {
             Capsule()
                 .fill(LinearGradient(colors: [.white.opacity(0.85), .white.opacity(0.35)],
@@ -139,6 +194,7 @@ struct PlayerView: View {
             Circle().fill(MP.pink).frame(width: 9, height: 9)
                 .offset(y: 124)
         }
+        .scaleEffect(scale, anchor: .top)
         .rotationEffect(.degrees(player.isPlaying ? 14 : -4), anchor: .top)
         .animation(.easeInOut(duration: 0.7), value: player.isPlaying)
     }
@@ -166,10 +222,11 @@ struct PlayerView: View {
     // MARK: - 歌词（C 炫彩大字默认，A/B 可切换）
 
     @ViewBuilder
-    private var lyricsArea: some View {
+    private func lyricsArea(width w: CGFloat) -> some View {
         if player.lyrics.isEmpty {
             VStack(spacing: 16) {
-                CoverThumb(cover: player.current?.cover, size: 230, corner: 20)
+                CoverThumb(cover: player.current?.cover,
+                           size: max(160, min(w * 0.58, 250)), corner: 20)
                     .shadow(color: palette[0].opacity(0.5), radius: 34)
                 Text("这个音源没有歌词").foregroundStyle(.secondary)
                 Text("点任意处回唱片").font(.caption).foregroundStyle(.secondary)
@@ -184,18 +241,19 @@ struct PlayerView: View {
                 }
                 if idx > 0 {
                     Text(player.lyrics[idx - 1].text)
-                        .font(.system(size: theme == .minimal ? 16 : 19, weight: .medium))
+                        .font(.system(size: theme == .minimal ? 15 : (w < 380 ? 16 : 19), weight: .medium))
                         .foregroundStyle(.white.opacity(0.32))
                 }
                 if idx >= 0, idx < player.lyrics.count {
-                    currentLine(player.lyrics[idx].text)
+                    currentLine(player.lyrics[idx].text, width: w)
                 } else {
                     Text(player.current?.title ?? "")
-                        .font(.system(size: 32, weight: .bold))
+                        .font(.system(size: max(24, min(w * 0.085, 34)), weight: .bold))
+                        .lineLimit(2).minimumScaleFactor(0.7)
                 }
                 if idx + 1 < player.lyrics.count {
                     Text(player.lyrics[idx + 1].text)
-                        .font(.system(size: theme == .minimal ? 16 : 19, weight: .medium))
+                        .font(.system(size: theme == .minimal ? 15 : (w < 380 ? 16 : 19), weight: .medium))
                         .foregroundStyle(.white.opacity(0.32))
                 }
                 if idx + 2 < player.lyrics.count {
@@ -210,11 +268,12 @@ struct PlayerView: View {
     }
 
     @ViewBuilder
-    private func currentLine(_ text: String) -> some View {
+    private func currentLine(_ text: String, width w: CGFloat) -> some View {
         switch theme {
         case .vivid:
             Text(text)
-                .font(.system(size: 38, weight: .heavy))
+                .font(.system(size: max(27, min(w * 0.098, 42)), weight: .heavy))
+                .minimumScaleFactor(0.65)
                 .foregroundStyle(LinearGradient(
                     colors: [.white, Color(red: 0.98, green: 0.81, blue: 0.9),
                              Color(red: 0.99, green: 0.9, blue: 0.54)],
@@ -223,11 +282,13 @@ struct PlayerView: View {
                 .lineSpacing(6)
         case .classic:
             Text(text)
-                .font(.system(size: 31, weight: .bold))
+                .font(.system(size: max(23, min(w * 0.08, 34)), weight: .bold))
+                .minimumScaleFactor(0.65)
                 .lineSpacing(5)
         case .minimal:
             Text(text)
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: max(20, min(w * 0.064, 27)), weight: .semibold))
+                .minimumScaleFactor(0.65)
                 .lineSpacing(4)
         }
     }
@@ -304,7 +365,7 @@ struct PlayerView: View {
         }
     }
 
-    private var controls: some View {
+    private func controls(compact: Bool) -> some View {
         HStack {
             Button { player.shuffle.toggle() } label: {
                 Image(systemName: "shuffle")
@@ -320,10 +381,11 @@ struct PlayerView: View {
             Spacer()
             Button { player.toggle() } label: {
                 ZStack {
-                    Circle().fill(MP.gradient).frame(width: 74, height: 74)
+                    Circle().fill(MP.gradient)
+                        .frame(width: compact ? 62 : 74, height: compact ? 62 : 74)
                         .shadow(color: MP.pink.opacity(0.55), radius: 20, y: 6)
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.system(size: compact ? 25 : 30, weight: .bold))
                         .foregroundStyle(.white)
                         .offset(x: player.isPlaying ? 0 : 2)
                 }
@@ -342,7 +404,7 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, compact ? 4 : 8)
     }
 
     private var themePicker: some View {
@@ -361,6 +423,7 @@ struct VinylDisc: View {
     let cover: String?
     let isPlaying: Bool
     let accent: Color
+    var diameter: CGFloat = 262
     @State private var angle: Double = 0
     @State private var lastTick: Date?
 
@@ -384,7 +447,8 @@ struct VinylDisc: View {
         ZStack {
             Circle()
                 .fill(RadialGradient(colors: [Color(white: 0.16), Color(white: 0.03)],
-                                     center: .center, startRadius: 40, endRadius: 160))
+                                     center: .center, startRadius: diameter * 0.15,
+                                     endRadius: diameter * 0.61))
                 .shadow(color: .black.opacity(0.65), radius: 26, y: 12)
             // 唱片纹路
             ForEach([0.92, 0.82, 0.72, 0.62], id: \.self) { scale in
@@ -402,17 +466,18 @@ struct VinylDisc: View {
                 ZStack {
                     MP.softGradient
                     Image(systemName: "music.note")
-                        .font(.system(size: 44, weight: .semibold))
+                        .font(.system(size: diameter * 0.17, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                 }
             }
-            .frame(width: 168, height: 168)
+            .frame(width: diameter * 0.64, height: diameter * 0.64)
             .clipShape(Circle())
             .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
             // 中心孔
-            Circle().fill(MP.bg).frame(width: 18, height: 18)
+            Circle().fill(MP.bg)
+                .frame(width: diameter * 0.07, height: diameter * 0.07)
             Circle().stroke(Color.white.opacity(0.35), lineWidth: 1)
-                .frame(width: 18, height: 18)
+                .frame(width: diameter * 0.07, height: diameter * 0.07)
         }
     }
 }
