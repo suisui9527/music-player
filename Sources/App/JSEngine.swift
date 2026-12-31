@@ -22,6 +22,8 @@ final class SourceRuntime {
     private let context = JSContext()!
     private let queue = DispatchQueue(label: "source.runtime")
     private var storage: [String: String]
+    /// 私有存储解码失败时置位：备份原件并禁止回写，避免空字典覆盖可恢复数据（S1）
+    private var storageLoadFailed = false
     private let storageURL: URL
     private var pending: [String: (Result<String, Error>) -> Void] = [:]
     private(set) var logs: [String] = []
@@ -29,9 +31,15 @@ final class SourceRuntime {
     init(plugin: SourcePlugin, script: String, storageURL: URL) throws {
         self.plugin = plugin
         self.storageURL = storageURL
-        if let data = try? Data(contentsOf: storageURL),
-           let dict = try? JSONDecoder().decode([String: String].self, from: data) {
-            storage = dict
+        if FileManager.default.fileExists(atPath: storageURL.path) {
+            if let data = try? Data(contentsOf: storageURL),
+               let dict = try? JSONDecoder().decode([String: String].self, from: data) {
+                storage = dict
+            } else {
+                storage = [:]
+                storageLoadFailed = true
+                Self.backupCorruptFile(storageURL)
+            }
         } else {
             storage = [:]
         }
@@ -67,6 +75,15 @@ final class SourceRuntime {
                 throw SourceError.script("这个 JS 不是有效的音源：缺少 source.search / source.playUrl")
             }
         }
+    }
+
+    /// 损坏文件备份：复制为 <原名>.corrupt-<时间戳>，原件保留不动。
+    static func backupCorruptFile(_ url: URL) {
+        let stamp = Int(Date().timeIntervalSince1970)
+        let backup = url.appendingPathExtension("corrupt-\(stamp)")
+        try? FileManager.default.copyItem(at: url, to: backup)
+        NSLog("[MusicPlayer] 数据文件损坏，已备份原件: %@ -> %@",
+              url.lastPathComponent, backup.lastPathComponent)
     }
 
     // MARK: - 宿主桥
@@ -118,6 +135,8 @@ final class SourceRuntime {
         let set: @convention(block) (String, String) -> Void = { [weak self] key, value in
             guard let self else { return }
             self.storage[key] = value
+            // 原存储文件损坏时只改内存、不回写，保住原件待恢复（S1）
+            if self.storageLoadFailed { return }
             if let data = try? JSONEncoder().encode(self.storage) {
                 try? data.write(to: self.storageURL, options: .atomic)
             }
@@ -140,12 +159,12 @@ final class SourceRuntime {
                     "__resolveHttp(\(Self.jsString(callId)), \(ok), \(Self.jsString(payload)))")
             }
         }
-        guard let u = URL(string: url), let host = u.host else {
+        guard let u = URL(string: url) else {
             reply(ok: false, payload: "无效的请求地址"); return
         }
-        // 域名白名单：导入时确认过的才放行
-        if !plugin.approvedDomains.contains(host) {
-            reply(ok: false, payload: "域名未授权: \(host)（在音源管理里重新导入并确认）")
+        // 域名白名单 + SSRF 防护：导入时确认过的公网域名才放行（J1）
+        if let reason = NetworkGuard.validateJSRequest(u, approvedDomains: plugin.approvedDomains) {
+            reply(ok: false, payload: reason)
             return
         }
         var req = URLRequest(url: u, timeoutInterval: min(60, max(1, timeoutMs / 1000)))
@@ -155,7 +174,15 @@ final class SourceRuntime {
             for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         }
         if method != "GET", !body.isEmpty { req.httpBody = Data(body.utf8) }
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        // 专属会话 + 重定向逐跳校验：越权跳转在发包前拦截（J1）
+        let guardDelegate = RedirectGuardDelegate(approvedDomains: plugin.approvedDomains)
+        let session = URLSession(configuration: .ephemeral, delegate: guardDelegate,
+                                 delegateQueue: nil)
+        session.dataTask(with: req) { data, response, error in
+            session.finishTasksAndInvalidate()
+            if let blocked = guardDelegate.blockedRedirectReason {
+                reply(ok: false, payload: blocked); return
+            }
             if let error {
                 reply(ok: false, payload: error.localizedDescription); return
             }

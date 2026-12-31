@@ -125,6 +125,11 @@ final class Player: ObservableObject {
         guard let url = URL(string: urlString) else {
             throw SourceError.script("播放地址无效")
         }
+        // 媒体首跳把关：禁止本机/局域网地址。AVPlayer 内部重定向与分片
+        // 子请求不经过 URLSession 委托，无法逐跳校验（已知边界，见 SECURITY.md）。
+        if let reason = NetworkGuard.validateMediaURL(url) {
+            throw SourceError.script(reason)
+        }
         let asset = AVURLAsset(url: url, options: [
             "AVURLAssetHTTPHeaderFieldsKey": headers
         ])
@@ -289,8 +294,8 @@ final class Player: ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         if let cover = song.cover, let url = URL(string: cover) {
             Task.detached {
-                if let (data, _) = try? await URLSession.shared.data(from: url),
-                   let image = UIImage(data: data) {
+                // 走封面缓存的 https/公网校验（J1），不直连原始地址
+                if let image = await CoverImageCache.shared.image(for: url) {
                     let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                     await MainActor.run {
                         var current = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]

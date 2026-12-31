@@ -8,9 +8,16 @@ final class CoverImageCache {
     private let cache = NSCache<NSString, UIImage>()
 
     func image(for url: URL) async -> UIImage? {
+        // 封面只请求 https 公网地址，http 自动升级；本机/局域网直接拒绝（J1）
+        guard let url = NetworkGuard.validatedCoverURL(url.absoluteString) else { return nil }
         let key = url.absoluteString as NSString
         if let cached = cache.object(forKey: key) { return cached }
-        guard let (data, _) = try? await URLSession.shared.data(from: url),
+        // 专属会话逐跳校验重定向，防封面地址跳回内网（J1）
+        let session = URLSession(configuration: .ephemeral,
+                                 delegate: PublicHTTPSRedirectDelegate(),
+                                 delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, _) = try? await session.data(from: url),
               let image = UIImage(data: data) else { return nil }
         cache.setObject(image, forKey: key)
         return image

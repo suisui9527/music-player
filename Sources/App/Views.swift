@@ -103,6 +103,10 @@ struct ContentView: View {
             if MockSeed.opensPlayer {
                 DispatchQueue.main.async { showPlayer = true }
             }
+            // 数据损坏提示：原件已备份保留、禁止回写（S1）
+            if !store.corruptedCollections.isEmpty {
+                player.showToast("检测到\(store.corruptedCollections.joined(separator: "、"))数据损坏，已保留原件不覆盖")
+            }
         }
     }
 }

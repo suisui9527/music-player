@@ -190,7 +190,7 @@ struct OnboardingCard: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text("播放器不内置在线音源，音源由你自己导入；只导入你信任来源的 JS。")
+                Text("播放器默认不带任何音源，音源由你自己导入；只导入你信任来源的 JS。「体验演示」会启用内置示例脚本（iTunes 30 秒试听），不用可随时在音源页删除。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

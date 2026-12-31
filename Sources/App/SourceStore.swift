@@ -8,6 +8,10 @@ final class SourceStore: ObservableObject {
     @Published var playlists: [Playlist] = []
     /// 音源健康统计（plugin.id -> stats），持久化 health.json
     @Published var healthStats: [String: SourceHealthStats] = [:]
+    /// 启动时解码失败的集合名（中文），界面提示用户；这些集合禁止回写（S1）
+    @Published var corruptedCollections: [String] = []
+    /// 解码失败的文件名集合，save 时跳过，保住原件待恢复
+    private var loadFailedFiles: Set<String> = []
     private var runtimes: [String: SourceRuntime] = [:]
 
     private var baseDir: URL {
@@ -24,45 +28,61 @@ final class SourceStore: ObservableObject {
 
     init() {
         load()
-        if plugins.isEmpty { installDemo() }
+        // 不自动安装任何音源（R1）：新装零音源 + 首次引导；
+        // 示例音源只在用户主动点「体验演示」时安装。已有用户的示例保留不动。
     }
 
     // MARK: - 持久化
 
+    /// 读取一个集合：文件不存在 = 首次使用，空集合正常；
+    /// 文件存在但读不出/解码失败 = 损坏，备份原件、标记禁止回写（S1），
+    /// 绝不让后续保存用空集合覆盖仍可恢复的原数据。
+    private func loadCollection<T: Decodable>(_ file: String, label: String,
+                                              assign: (T) -> Void) {
+        let url = baseDir.appendingPathComponent(file)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            assign(try JSONDecoder().decode(T.self, from: data))
+        } catch {
+            loadFailedFiles.insert(file)
+            corruptedCollections.append(label)
+            SourceRuntime.backupCorruptFile(url)
+            NSLog("[MusicPlayer] %@ 数据损坏，已保留原件并禁止回写: %@",
+                  label, error.localizedDescription)
+        }
+    }
+
     private func load() {
-        let dec = JSONDecoder()
-        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("plugins.json")),
-           let v = try? dec.decode([SourcePlugin].self, from: d) { plugins = v }
-        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("favorites.json")),
-           let v = try? dec.decode([Song].self, from: d) { favorites = v }
-        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("history.json")),
-           let v = try? dec.decode([Song].self, from: d) { history = v }
-        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("playlists.json")),
-           let v = try? dec.decode([Playlist].self, from: d) { playlists = v }
-        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("health.json")),
-           let v = try? dec.decode([String: SourceHealthStats].self, from: d) { healthStats = v }
+        loadCollection<[SourcePlugin]>("plugins.json", label: "音源清单") { (v: [SourcePlugin]) in plugins = v }
+        loadCollection<[Song]>("favorites.json", label: "收藏") { (v: [Song]) in favorites = v }
+        loadCollection<[Song]>("history.json", label: "播放历史") { (v: [Song]) in history = v }
+        loadCollection<[Playlist]>("playlists.json", label: "歌单") { (v: [Playlist]) in playlists = v }
+        loadCollection<[String: SourceHealthStats]>("health.json", label: "音源健康统计") {
+            (v: [String: SourceHealthStats]) in healthStats = v
+        }
+    }
+
+    /// 原子写单个集合；该集合启动时解码失败则跳过，保住原件（S1）。
+    private func saveCollection<T: Encodable>(_ file: String, _ value: T) {
+        guard !loadFailedFiles.contains(file) else {
+            NSLog("[MusicPlayer] %@ 启动时损坏，跳过回写保原件", file)
+            return
+        }
+        if let d = try? JSONEncoder().encode(value) {
+            try? d.write(to: baseDir.appendingPathComponent(file), options: .atomic)
+        }
     }
 
     private func save() {
-        let enc = JSONEncoder()
-        if let d = try? enc.encode(plugins) {
-            try? d.write(to: baseDir.appendingPathComponent("plugins.json"), options: .atomic)
-        }
-        if let d = try? enc.encode(favorites) {
-            try? d.write(to: baseDir.appendingPathComponent("favorites.json"), options: .atomic)
-        }
-        if let d = try? enc.encode(history) {
-            try? d.write(to: baseDir.appendingPathComponent("history.json"), options: .atomic)
-        }
-        if let d = try? enc.encode(playlists) {
-            try? d.write(to: baseDir.appendingPathComponent("playlists.json"), options: .atomic)
-        }
+        saveCollection("plugins.json", plugins)
+        saveCollection("favorites.json", favorites)
+        saveCollection("history.json", history)
+        saveCollection("playlists.json", playlists)
     }
 
     func saveHealth() {
-        if let d = try? JSONEncoder().encode(healthStats) {
-            try? d.write(to: baseDir.appendingPathComponent("health.json"), options: .atomic)
-        }
+        saveCollection("health.json", healthStats)
     }
 
     // MARK: - 音源管理
