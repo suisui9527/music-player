@@ -13,6 +13,8 @@ final class Player: ObservableObject {
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
     @Published var lyrics: [LyricLine] = []
+    /// 歌词请求中（切歌后到歌词返回前）：界面显示加载中，不提前下「暂无歌词」结论
+    @Published var lyricsLoading = false
     @Published var quality: String =
         UserDefaults.standard.string(forKey: "defaultQuality") ?? "320k"
     @Published var repeatOne = false
@@ -131,7 +133,7 @@ final class Player: ObservableObject {
                              consecutiveSkips: Int = 0,
                              resumeAt: Double = 0,
                              autoplay: Bool = true) async {
-        guard let song = current else { isLoading = false; return }
+        guard let song = current else { isLoading = false; lyricsLoading = false; return }
         guard let store,
               let plugin = store.plugins.first(where: { $0.id == song.sourceId }),
               let runtime = store.runtime(for: plugin) else {
@@ -147,6 +149,7 @@ final class Player: ObservableObject {
         currentTime = resumeAt
         duration = song.duration ?? 0
         lyrics = []
+        lyricsLoading = true
         // 预加载命中：直接用缓存链接/歌词，不再等解析
         if let hit = preloadCache[song.uniqueKey],
            hit.expiresAt > Date(), hit.quality == quality,
@@ -220,11 +223,14 @@ final class Player: ObservableObject {
         updateNowPlaying(song: song)
         if let prefetchedLyrics {
             lyrics = prefetchedLyrics
+            lyricsLoading = false
         } else {
             Task { @MainActor in
-                if let lrc = await runtime.lyric(song: song), generation == loadGeneration {
-                    lyrics = LRCParser.parse(lrc)
-                }
+                let lrc = await runtime.lyric(song: song)
+                // 已切到下一首时不碰新歌的歌词/加载态
+                guard generation == loadGeneration else { return }
+                lyrics = lrc.map { LRCParser.parse($0) } ?? []
+                lyricsLoading = false
             }
         }
         schedulePreload()
@@ -357,6 +363,7 @@ final class Player: ObservableObject {
             await loadCurrent(consecutiveSkips: consecutiveSkips + 1)
         } else {
             isLoading = false
+            lyricsLoading = false
             showToast(consecutiveSkips >= 3
                 ? "连续多首暂无可用音源，已停止"
                 : "《\(song.title)》暂无可用音源")
@@ -450,6 +457,7 @@ final class Player: ObservableObject {
         currentTime = 0
         duration = 0
         lyrics = []
+        lyricsLoading = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 

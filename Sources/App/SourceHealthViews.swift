@@ -36,7 +36,6 @@ struct SourceHealthLine: View {
             Text("最近成功 \(relativeTimeText(stats.lastSuccessAt))")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .lineLimit(1).minimumScaleFactor(0.8)
     }
 }
 
@@ -143,9 +142,9 @@ struct OnboardingCard: View {
     var body: some View {
         SourceImportHost { actions in
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(MP.pink)
-                Text("带上你自己的音乐").font(.headline)
+            HStack(spacing: 10) {
+                ArcMotif(size: 40)
+                Text("带上你自己的音乐").font(.headline).lineLimit(2)
                 Spacer()
                 Button {
                     withAnimation { expanded.toggle() }
@@ -154,27 +153,18 @@ struct OnboardingCard: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScaleStyle())
             }
             if expanded {
-                stepRow(1, "导入音源 JS", "从文件选，或粘贴音源链接下载")
-                stepRow(2, "确认授权", "只放行你确认的域名个数范围")
+                stepRow(1, "导入脚本", "从文件选，或粘贴音源链接下载")
+                stepRow(2, "确认并启用", "脚本声明访问的域名会列给你确认，只放行你确认的")
                 stepRow(3, "搜歌播放", "回搜索页输入歌名，点任意一首开始听")
-                HStack(spacing: 10) {
-                    Button { actions.importFile() } label: {
-                        Label("导入文件", systemImage: "doc.badge.plus")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
-                            .padding(.horizontal, 14).frame(minHeight: 44)
-                            .background(MP.gradient).clipShape(Capsule())
+                // 全屏唯一渐变给「导入文件」，链接次级纯色；大字体上下排
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { importFileButton(actions); importURLButton(actions) }
+                    VStack(alignment: .leading, spacing: 10) {
+                        importFileButton(actions); importURLButton(actions)
                     }
-                    .buttonStyle(.plain)
-                    Button { actions.importURL() } label: {
-                        Label("粘贴链接", systemImage: "link.badge.plus")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                            .padding(.horizontal, 14).frame(minHeight: 44)
-                            .background(Color.white.opacity(0.1)).clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
                 }
                 Button {
                     store.installOrEnableDemo()
@@ -185,7 +175,7 @@ struct OnboardingCard: View {
                         .frame(maxWidth: .infinity).frame(minHeight: 44)
                         .background(MP.pink.opacity(0.14)).clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScaleStyle())
                 Text("播放器默认不带任何音源，音源由你自己导入；只导入你信任来源的 JS。「体验演示」会启用内置示例脚本（iTunes 30 秒试听），不用可随时在音源页删除。")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -202,14 +192,34 @@ struct OnboardingCard: View {
     private func stepRow(_ n: Int, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text("\(n)")
-                .font(.caption.weight(.bold)).foregroundStyle(.white)
-                .frame(width: 20, height: 20)
-                .background(MP.gradient).clipShape(Circle())
+                .font(.caption.weight(.bold)).foregroundStyle(MP.gold)
+                .frame(width: 22, height: 22)
+                .background(MP.overlay).clipShape(Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(detail).font(.caption).foregroundStyle(MP.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
+    private func importFileButton(_ actions: SourceImportActions) -> some View {
+        Button { actions.importFile() } label: {
+            Label("导入文件", systemImage: "doc.badge.plus")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                .background(MP.gradient).clipShape(Capsule())
+        }
+        .buttonStyle(PressScaleStyle())
+    }
+
+    private func importURLButton(_ actions: SourceImportActions) -> some View {
+        Button { actions.importURL() } label: {
+            Label("粘贴链接", systemImage: "link.badge.plus")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.textPrimary)
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                .background(MP.overlay).clipShape(Capsule())
+        }
+        .buttonStyle(PressScaleStyle())
+    }
 }

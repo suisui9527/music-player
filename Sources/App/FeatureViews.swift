@@ -23,8 +23,9 @@ struct ToastOverlay: View {
                         Button(label) { player.performToastAction() }
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(MP.pink)
-                            .frame(minWidth: 44, minHeight: 36)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
+                            .buttonStyle(PressScaleStyle())
                     }
                 }
                 .padding(.horizontal, 18).padding(.vertical, 8)
@@ -51,13 +52,8 @@ struct QueueView: View {
             ZStack {
                 MP.bg.ignoresSafeArea()
                 if player.queue.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "list.bullet")
-                            .font(.system(size: 40)).foregroundStyle(.secondary)
-                        Text("队列是空的").foregroundStyle(.secondary)
-                        Text("搜一首歌播放，队列会出现在这里")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    EmptyStateView(title: "队列是空的",
+                                   detail: "搜一首歌播放，队列会出现在这里")
                 } else {
                     List {
                         Section {
@@ -109,25 +105,37 @@ struct QueueView: View {
         Button { player.jumpToQueueItem(at: i) } label: {
             HStack(spacing: 12) {
                 if i == player.index {
-                    Image(systemName: player.visualPlaying ? "waveform" : "pause.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(MP.pink)
-                        .frame(width: 26)
+                    if player.isLoading {
+                        ProgressView().tint(MP.pink).frame(width: 32)
+                    } else {
+                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(player.isPlaying ? MP.pink : MP.gold)
+                            .frame(width: 32)
+                    }
                 } else {
                     Text("\(i + 1)")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26)
+                        .foregroundStyle(MP.textSecondary)
+                        .frame(minWidth: 32)
                 }
                 CoverThumb(cover: song.cover, size: 44, corner: 8)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(song.title)
                         .font(.body.weight(i == player.index ? .semibold : .regular))
-                        .foregroundStyle(i == player.index ? MP.pink : .primary)
-                        .lineLimit(1).truncationMode(.tail)
-                    Text(song.artist)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.tail)
+                        .foregroundStyle(i == player.index && player.isPlaying
+                                         ? MP.pink : MP.textPrimary)
+                        .lineLimit(2).truncationMode(.tail)
+                    Text(i == player.index
+                         ? (player.isLoading ? "加载中 · \(song.artist)"
+                            : (player.isPlaying ? "正在播放 · \(song.artist)"
+                               : "已暂停 · \(song.artist)"))
+                         : song.artist)
+                        .font(.caption)
+                        .foregroundStyle(i == player.index && !player.isPlaying
+                                         && !player.isLoading
+                                         ? MP.gold : MP.textSecondary)
+                        .lineLimit(2).truncationMode(.tail)
                 }
                 Spacer()
                 if let d = song.duration {
@@ -139,7 +147,7 @@ struct QueueView: View {
             .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleStyle())
     }
 }
 
@@ -213,7 +221,7 @@ struct SettingsView: View {
             }
             Section("关于") {
                 HStack {
-                    Text("Music Player")
+                    Text("晶卫")
                     Spacer()
                     Text(versionText).foregroundStyle(.secondary)
                 }
@@ -312,7 +320,7 @@ struct SourceImportHost<Content: View>: View {
                 let domains = SourceStore.extractDomains(script)
                 let typeLine = SourceStore.isLXScript(script)
                     ? "类型：LX 音源（搜索走平台，取链走这个 JS）\n" : ""
-                Text("\(meta.name) v\(meta.version)\n\(typeLine)将访问 \(domains.count) 个域名，确认后只放行这些域名。\n只导入你信任来源的 JS。")
+                Text("\(meta.name) v\(meta.version)\n\(typeLine)脚本声明访问 \(domains.count) 个域名，确认并启用后只放行这些域名。\n只导入你信任来源的 JS。")
             }
         }
     }

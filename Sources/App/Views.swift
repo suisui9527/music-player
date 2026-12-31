@@ -23,40 +23,52 @@ enum MP {
     static var gradient: LinearGradient {
         LinearGradient(colors: [pink, gold], startPoint: .leading, endPoint: .trailing)
     }
-    static var softGradient: LinearGradient {
-        LinearGradient(colors: [pink.opacity(0.9), gold.opacity(0.9)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
 }
 
 /// Brand motif: two concentric arcs with gap + gold dot (record grooves)
+/// 双弧金点母题（与 Android 统一）：开口 36°、缺口与金点在 -60°、内外径比 0.70。
+/// Circle trim 起点在 3 点钟方向顺时针，trim 0.05...0.95 留 36° 缺口，
+/// 旋转 -60° 后缺口中心落在 -60°，金点同方向压在外弧上。
 struct ArcMotif: View {
     var size: CGFloat = 64
     var body: some View {
         ZStack {
-            Circle().trim(from: 0.08, to: 0.92).stroke(MP.pink, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .frame(width: size, height: size).rotationEffect(.degrees(-50))
-            Circle().trim(from: 0.08, to: 0.92).stroke(MP.textSecondary.opacity(0.7), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                .frame(width: size * 0.68, height: size * 0.68).rotationEffect(.degrees(-50))
+            Circle().trim(from: 0.05, to: 0.95)
+                .stroke(MP.pink, style: StrokeStyle(lineWidth: max(2, size * 0.047), lineCap: .round))
+                .frame(width: size, height: size).rotationEffect(.degrees(-60))
+            Circle().trim(from: 0.05, to: 0.95)
+                .stroke(MP.textSecondary.opacity(0.7),
+                        style: StrokeStyle(lineWidth: max(1.5, size * 0.038), lineCap: .round))
+                .frame(width: size * 0.70, height: size * 0.70).rotationEffect(.degrees(-60))
             Circle().fill(MP.gold).frame(width: size * 0.11, height: size * 0.11)
-                .offset(x: size * 0.36, y: -size * 0.36)
+                .offset(x: size * 0.25, y: -size * 0.433)
         }.frame(width: size, height: size).accessibilityHidden(true)
     }
 }
 
+/// 统一空状态：双弧金点 64、标题→说明 8、说明→动作 16、最多一个主动作。
+/// 页面已有渐变主操作时传 gradientAction: false，动作降为纯色，保证每屏一处渐变。
 struct EmptyStateView: View {
     let title: String; let detail: String
     var actionTitle: String? = nil; var action: (() -> Void)? = nil
+    var gradientAction: Bool = true
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             ArcMotif(size: 64)
-            Text(title).font(.headline).foregroundStyle(MP.textPrimary).multilineTextAlignment(.center)
-            Text(detail).font(.subheadline).foregroundStyle(MP.textSecondary).multilineTextAlignment(.center)
+            Text(title).font(.headline).foregroundStyle(MP.textPrimary)
+                .multilineTextAlignment(.center).padding(.top, 16)
+            Text(detail).font(.subheadline).foregroundStyle(MP.textSecondary)
+                .multilineTextAlignment(.center).padding(.top, 8)
+                .fixedSize(horizontal: false, vertical: true)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(gradientAction ? MP.onGradient : MP.textPrimary)
                     .padding(.horizontal, 24).frame(minHeight: 44)
-                    .background(MP.gradient).clipShape(Capsule()).buttonStyle(PressScaleStyle())
+                    .background(gradientAction ? AnyShapeStyle(MP.gradient)
+                                               : AnyShapeStyle(MP.overlay))
+                    .clipShape(Capsule()).buttonStyle(PressScaleStyle())
+                    .padding(.top, 16)
             }
         }.padding(24).frame(maxWidth: .infinity)
     }
@@ -65,7 +77,9 @@ struct EmptyStateView: View {
 struct PressScaleStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.timingCurve(0.2, 0, 0, 1, duration: 0.14), value: configuration.isPressed)
+            .animation(.timingCurve(0.2, 0, 0, 1,
+                                    duration: configuration.isPressed ? 0.08 : 0.14),
+                       value: configuration.isPressed)
     }
 }
 
@@ -76,10 +90,8 @@ struct CoverThumb: View {
     var body: some View {
         CachedCover(cover: cover) {
             ZStack {
-                MP.softGradient
-                Image(systemName: "music.note")
-                    .font(.system(size: size * 0.38, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
+                MP.overlay
+                ArcMotif(size: size * 0.62)
             }
         }
         .frame(width: size, height: size)
@@ -187,22 +199,29 @@ struct SongRow: View {
                 CoverThumb(cover: song.cover)
                 if isCurrent {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(.black.opacity(0.45))
+                        .fill(.black.opacity(0.55))
                         .frame(width: 52, height: 52)
-                    Image(systemName: player.visualPlaying ? "waveform" : "pause.fill")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(.white)
+                    if player.isLoading {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(player.isPlaying ? MP.pink : MP.gold)
+                    }
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(song.title)
                     .font(.body.weight(isCurrent ? .semibold : .regular))
-                    .foregroundStyle(isFailed ? Color.secondary
-                                     : (isCurrent ? MP.pink : .primary))
-                    .lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.85)
+                    .foregroundStyle(isFailed ? MP.textSecondary
+                                     : (isCurrent && player.isPlaying ? MP.pink
+                                        : MP.textPrimary))
+                    .lineLimit(2).truncationMode(.tail)
                 Text(subtitle)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    .truncationMode(.tail).minimumScaleFactor(0.85)
+                    .font(.caption)
+                    .foregroundStyle(isCurrent && !player.isPlaying && !player.isLoading
+                                     ? MP.gold : MP.textSecondary)
+                    .lineLimit(2).truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
@@ -222,7 +241,7 @@ struct SongRow: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScaleStyle())
             .accessibilityLabel(store.isFavorite(song) ? "取消收藏" : "收藏")
             // 可见的「更多」入口：加入歌单不再只能靠长按发现
             Menu {
@@ -247,7 +266,7 @@ struct SongRow: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 44)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("更多操作")
@@ -292,10 +311,16 @@ struct SongRow: View {
     }
 
     private var subtitle: String {
+        let base: String
         if let album = song.album, !album.isEmpty {
-            return "\(song.artist) · \(album)"
+            base = "\(song.artist) · \(album)"
+        } else {
+            base = song.artist
         }
-        return song.artist
+        // 当前曲状态写进文字：播放/暂停/加载不只靠颜色和图标区分，读屏也不误报
+        guard isCurrent else { return base }
+        if player.isLoading { return "加载中 · \(base)" }
+        return player.isPlaying ? "正在播放 · \(base)" : "已暂停 · \(base)"
     }
 }
 
@@ -313,12 +338,16 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 24) {
                     header
-                    searchBar
-                    discoverRow
                     if store.enabledPlugins.isEmpty {
+                        // 零音源：第一次有效操作（导入）排最前，随机/探索先收起，
+                        // 全屏只留导入按钮一处渐变
                         OnboardingCard()
+                        searchBar
+                    } else {
+                        searchBar
+                        discoverRow
                     }
                     shortcuts
                     if recommended.count >= 3 {
@@ -428,18 +457,14 @@ struct HomeView: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("晶卫")
-                    .font(.system(size: 27, weight: .heavy))
+                    .font(.system(size: 27, weight: .heavy, design: .rounded))
                     .foregroundStyle(MP.textPrimary)
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .lineLimit(1)
                 Text("\(greeting)，今天想听点什么？")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
-            ZStack {
-                Circle().fill(MP.softGradient).frame(width: 42, height: 42)
-                Image(systemName: "music.note")
-                    .font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
-            }
+            ArcMotif(size: 40)
         }
     }
 
@@ -456,61 +481,70 @@ struct HomeView: View {
             .clipShape(Capsule())
             .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleStyle())
     }
 
     // MARK: - 随机听歌 / 主题探索入口
 
     private var discoverRow: some View {
-        HStack(spacing: 12) {
-            Button { Task { await playRandom() } } label: {
-                HStack(spacing: 10) {
-                    if randomLoading {
-                        ProgressView().tint(.white)
-                    } else {
-                        Image(systemName: "shuffle")
-                            .font(.system(size: 20, weight: .bold))
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(randomLoading ? "正在找歌…" : "随机听歌")
-                            .font(.headline).lineLimit(1)
-                        Text("不用选，点开就听")
-                            .font(.caption).opacity(0.85).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                .background(MP.gradient)
-                .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(randomLoading)
-            .accessibilityLabel("随机听歌")
-
-            Button { showHotChart = true } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(MP.gold)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("主题探索").font(.headline).foregroundStyle(.primary).lineLimit(1)
-                        Text("按搜索结果整理")
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                .background(MP.card)
-                .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
-                    .stroke(MP.cardStroke, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("主题探索")
+        // 大字体/窄屏放不下并排时自动上下排，文字不缩不截
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { randomCard; exploreCard }
+            VStack(spacing: 12) { randomCard; exploreCard }
         }
+    }
+
+    private var randomCard: some View {
+        Button { Task { await playRandom() } } label: {
+            HStack(spacing: 10) {
+                if randomLoading {
+                    ProgressView().tint(MP.onGradient)
+                } else {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 20, weight: .bold))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(randomLoading ? "正在找歌…" : "随机听歌")
+                        .font(.headline).lineLimit(2)
+                    Text("不用选，点开就听")
+                        .font(.caption.weight(.medium)).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(MP.onGradient)
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+            .background(MP.gradient)
+            .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+        }
+        .buttonStyle(PressScaleStyle())
+        .disabled(randomLoading)
+        .accessibilityLabel("随机听歌")
+    }
+
+    private var exploreCard: some View {
+        Button { showHotChart = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(MP.gold)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("主题探索").font(.headline)
+                        .foregroundStyle(MP.textPrimary).lineLimit(2)
+                    Text("按搜索结果整理")
+                        .font(.caption).foregroundStyle(MP.textSecondary).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+            .background(MP.card)
+            .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
+                .stroke(MP.cardStroke, lineWidth: 1))
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel("主题探索")
     }
 
     /// 通用随机词池：热门/经典/流行/年份/心情，不含任何平台品牌
@@ -572,16 +606,17 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(LinearGradient(colors: colors,
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .fill(MP.overlay)
                         .frame(width: 38, height: 38)
                     Image(systemName: icon)
-                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(colors.first ?? MP.pink)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                    Text("\(count) \(unit)").font(.caption).foregroundStyle(.secondary)
+                    Text(title).font(.subheadline.weight(.semibold))
+                        .foregroundStyle(MP.textPrimary).lineLimit(2)
+                    Text("\(count) \(unit)").font(.caption)
+                        .foregroundStyle(MP.textSecondary).lineLimit(2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -591,7 +626,7 @@ struct HomeView: View {
             .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                 .stroke(MP.cardStroke, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleStyle())
     }
 
     private func section(title: String, icon: String, subtitle: String? = nil,
@@ -601,8 +636,8 @@ struct HomeView: View {
                 Image(systemName: icon).foregroundStyle(MP.pink)
                 Text(title).font(.title3.weight(.bold))
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Text(subtitle).font(.caption).foregroundStyle(MP.textSecondary)
+                        .lineLimit(2)
                 }
                 Spacer()
                 Button("全部") { goLibrary() }
@@ -614,7 +649,7 @@ struct HomeView: View {
                     Button { player.play(song: song, in: playList) } label: {
                         SongRow(song: song)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                 }
             }
             .padding(.horizontal, 12)
@@ -632,7 +667,7 @@ private var aboutCard: some View {
                 Image(systemName: "info.circle.fill").foregroundStyle(MP.pink)
                 Text("关于").font(.title3.weight(.bold))
             }
-            Text("Music Player v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+            Text("晶卫 v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
                 .font(.subheadline).foregroundStyle(.secondary)
             Link(destination: URL(string: "https://github.com/suisui9527/music-player")!) {
                 HStack {
@@ -641,10 +676,11 @@ private var aboutCard: some View {
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption)
                 }
-                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.pink)
                 .padding(.horizontal, 14).frame(minHeight: 44)
-                .background(MP.gradient).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(MP.overlay).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
+            .buttonStyle(PressScaleStyle())
             Text("github.com/suisui9527/music-player")
                 .font(.caption).foregroundStyle(.secondary)
             Text("小技巧：播放页上下滑切歌，点唱片看歌词")
@@ -658,30 +694,11 @@ private var aboutCard: some View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle().fill(MP.softGradient.opacity(0.25)).frame(width: 96, height: 96)
-                Image(systemName: "music.note.list")
-                    .font(.system(size: 38)).foregroundStyle(MP.pink)
-            }
-            Text("还没有听过歌")
-                .font(.headline)
-            Text(store.enabledPlugins.isEmpty
-                 ? "先去「音源」导入一个 JS 音源，就能开始听了"
-                 : "去搜索一首喜欢的歌，收藏和记录会出现在这里")
-                .font(.subheadline).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(action: store.enabledPlugins.isEmpty ? goSources : goSearch) {
-                Text(store.enabledPlugins.isEmpty ? "去导入音源" : "去搜歌")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
-                    .padding(.horizontal, 26).frame(minHeight: 42)
-                    .background(MP.gradient).clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 34)
-        .padding(.horizontal, 20)
+        // 首页已有随机听歌渐变主操作，空状态动作降纯色
+        EmptyStateView(title: "还没有听过歌",
+                       detail: "去搜索一首喜欢的歌，收藏和记录会出现在这里",
+                       actionTitle: "去搜歌", action: goSearch,
+                       gradientAction: false)
         .background(MP.card)
         .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
@@ -712,43 +729,31 @@ struct HotChartView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if songs.isEmpty {
-                    VStack(spacing: 14) {
-                        Image(systemName: "flame")
-                            .font(.system(size: 40)).foregroundStyle(MP.gold)
-                        Text(failed ? "主题探索加载失败" : "主题探索暂时没有歌")
-                            .font(.headline)
-                        Text(store.enabledPlugins.isEmpty
-                             ? "先导入一个 JS 音源，再来看主题探索"
-                             : "检查网络后重试")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Button { Task { await load() } } label: {
-                            Text("重试")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
-                                .padding(.horizontal, 28).frame(minHeight: 42)
-                                .background(MP.gradient).clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
+                    // 无音源时重试无用：不给重试，只指路导入；有音源失败才给重试
+                    if store.enabledPlugins.isEmpty {
+                        EmptyStateView(title: "还没有启用的音源",
+                                       detail: "先导入一个 JS 音源，再来看主题探索",
+                                       actionTitle: "知道了", action: { dismiss() })
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        EmptyStateView(title: failed ? "主题探索加载失败" : "主题探索暂时没有歌",
+                                       detail: "检查网络后重试",
+                                       actionTitle: "重试",
+                                       action: { Task { await load() } })
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(24)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             actionRow
+                            Text("按搜索结果整理，不代表排名")
+                                .font(.caption).foregroundStyle(MP.textSecondary)
                             VStack(spacing: 2) {
-                                ForEach(Array(songs.enumerated()), id: \.element.uniqueKey) { i, song in
-                                    HStack(spacing: 10) {
-                                        Text("\(i + 1)")
-                                            .font(.system(size: i < 3 ? 20 : 16,
-                                                          weight: .heavy, design: .rounded))
-                                            .foregroundStyle(i < 3 ? MP.pink : Color.secondary)
-                                            .frame(width: 34, alignment: .center)
-                                            .lineLimit(1).minimumScaleFactor(0.7)
-                                        Button { player.play(song: song, in: songs) } label: {
-                                            SongRow(song: song)
-                                        }
-                                        .buttonStyle(.plain)
+                                ForEach(songs) { song in
+                                    Button { player.play(song: song, in: songs) } label: {
+                                        SongRow(song: song)
                                     }
+                                    .buttonStyle(PressScaleStyle())
                                 }
                             }
                             .padding(.horizontal, 10)
@@ -788,38 +793,46 @@ struct HotChartView: View {
     }
 
     private var actionRow: some View {
-        HStack(spacing: 12) {
-            Button {
-                guard let first = songs.first else { return }
-                player.shuffle = false
-                player.repeatOne = false
-                player.play(song: first, in: songs)
-            } label: {
-                Label("全部播放", systemImage: "play.fill")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(MP.gradient)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            Button {
-                let queue = songs.shuffled()
-                guard let first = queue.first else { return }
-                player.shuffle = false
-                player.repeatOne = false
-                player.play(song: first, in: queue)
-                player.showToast("主题探索随机播放")
-            } label: {
-                Label("随机播放", systemImage: "shuffle")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(MP.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(MP.cardStroke, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { playAllButton; shuffleButton }
+            VStack(spacing: 12) { playAllButton; shuffleButton }
         }
+    }
+
+    private var playAllButton: some View {
+        Button {
+            guard let first = songs.first else { return }
+            player.shuffle = false
+            player.repeatOne = false
+            player.play(song: first, in: songs)
+        } label: {
+            Label("全部播放", systemImage: "play.fill")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(MP.gradient)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(PressScaleStyle())
+    }
+
+    private var shuffleButton: some View {
+        Button {
+            let queue = songs.shuffled()
+            guard let first = queue.first else { return }
+            player.shuffle = false
+            player.repeatOne = false
+            player.play(song: first, in: queue)
+            player.showToast("主题探索随机播放")
+        } label: {
+            Label("随机播放", systemImage: "shuffle")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.textPrimary)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(MP.overlay)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(MP.cardStroke, lineWidth: 1))
+        }
+        .buttonStyle(PressScaleStyle())
     }
 
     @MainActor
@@ -827,7 +840,6 @@ struct HotChartView: View {
         guard !loading else { return }
         guard !store.enabledPlugins.isEmpty else {
             failed = true
-            player.showToast("还没有启用的音源，先导入一个 JS 音源再看主题探索")
             return
         }
         loading = true
@@ -844,12 +856,7 @@ struct HotChartView: View {
             if merged.count >= 50 { break }
         }
         songs = Array(merged.prefix(50))
-        if songs.isEmpty {
-            failed = true
-            player.showToast("主题探索加载失败", actionLabel: "重试") {
-                Task { @MainActor in await load() }
-            }
-        }
+        if songs.isEmpty { failed = true }
     }
 }
 
@@ -863,6 +870,8 @@ struct SearchView: View {
     @State private var errors: [String] = []
     @State private var searching = false
     @State private var searched = false
+    @State private var lastQuery = ""
+    @State private var inputNotice = false
     @FocusState private var fieldFocused: Bool
 
     private let hotKeywords = ["周杰伦", "林俊杰", "邓紫棋", "陈奕迅", "Taylor Swift", "五月天"]
@@ -871,16 +880,21 @@ struct SearchView: View {
         NavigationStack {
             VStack(spacing: 14) {
                 searchField
+                if inputNotice {
+                    Text("先输入歌名或歌手")
+                        .font(.caption.weight(.semibold)).foregroundStyle(MP.gold)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 // 搜索中/已搜索：结果紧贴搜索框最先显示，热门/引导不再占位
                 if searching || searched {
                     content
                 } else {
                     if store.enabledPlugins.isEmpty {
+                        // 零音源初始态：只给导入引导，不给热门词假装能搜
                         OnboardingCard()
                     } else {
                         hotSection
                     }
-                    content
                 }
             }
             .padding(.horizontal, 16)
@@ -906,11 +920,13 @@ struct SearchView: View {
                         results = []
                         errors = []
                         searched = false
+                        lastQuery = ""
+                        inputNotice = false
                     } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            .frame(width: 36, height: 44).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                 }
             }
             .padding(.horizontal, 14)
@@ -921,12 +937,18 @@ struct SearchView: View {
                                       lineWidth: 1))
             Button { Task { await search() } } label: {
                 Text("搜索")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                    .font(.subheadline.weight(.semibold))
+                    // 零音源时导入是唯一渐变主操作，搜索降纯色
+                    .foregroundStyle(store.enabledPlugins.isEmpty
+                                     ? MP.textSecondary : MP.onGradient)
                     .padding(.horizontal, 18).frame(minHeight: 44)
-                    .background(MP.gradient).clipShape(Capsule())
+                    .background(store.enabledPlugins.isEmpty
+                                ? AnyShapeStyle(MP.overlay) : AnyShapeStyle(MP.gradient))
+                    .clipShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScaleStyle())
         }
+        .onChange(of: keyword) { _ in inputNotice = false }
     }
 
     private var hotSection: some View {
@@ -946,7 +968,7 @@ struct SearchView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -963,7 +985,7 @@ struct SearchView: View {
                                     .overlay(Capsule().stroke(
                                         MP.pink.opacity(0.3), lineWidth: 1))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressScaleStyle())
                         }
                     }
                 }
@@ -985,17 +1007,12 @@ struct SearchView: View {
                                 .background(MP.card).clipShape(Capsule())
                                 .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressScaleStyle())
                     }
                 }
             }
-            if store.enabledPlugins.isEmpty {
-                Text("还没有启用的音源，去「音源」页导入 JS 后再搜")
-                    .font(.caption).foregroundStyle(.orange)
-            } else {
-                Text("点任意一首开始播放")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            Text("点任意一首开始播放")
+                .font(.caption).foregroundStyle(MP.textSecondary)
             Spacer()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1006,31 +1023,43 @@ struct SearchView: View {
         if searching {
             VStack(spacing: 14) {
                 ProgressView().tint(MP.pink).scaleEffect(1.3)
-                Text("搜索中…").foregroundStyle(.secondary)
+                Text("正在搜「\(lastQuery)」…").foregroundStyle(MP.textSecondary)
+                    .multilineTextAlignment(.center)
                 Spacer()
             }
             .padding(.top, 36)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else if searched && results.isEmpty && !errors.isEmpty {
+            // 请求失败：输入保留，只给一个准确主提示 + 重试（搜索按钮已是渐变，动作降纯色）
+            VStack {
+                EmptyStateView(title: "搜索失败",
+                               detail: errors.joined(separator: "\n")
+                                   + "\n输入已保留，检查网络后重试",
+                               actionTitle: "重试",
+                               action: { Task { await search() } },
+                               gradientAction: false)
+                Spacer()
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else if searched && results.isEmpty {
-            VStack(spacing: 12) {
-                Image(systemName: "music.mic")
-                    .font(.system(size: 42)).foregroundStyle(.secondary)
-                Text("没搜到，换个关键词试试").foregroundStyle(.secondary)
-                ForEach(errors, id: \.self) { e in
-                    Text(e).font(.caption).foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                }
+            // 无匹配：不给同词重试，引导换词
+            VStack {
+                EmptyStateView(title: "没搜到「\(lastQuery)」",
+                               detail: "换个歌名或歌手试试，或检查拼写",
+                               actionTitle: "换个关键词",
+                               action: { fieldFocused = true },
+                               gradientAction: false)
                 Spacer()
             }
-            .padding(.top, 36)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.horizontal, 24)
         } else if !results.isEmpty {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Color.clear.frame(height: 1).id("search-results-top")
-                    Text("搜索结果 \(results.count) 首")
+                    Text(keyword.trimmingCharacters(in: .whitespaces) == lastQuery
+                         ? "搜索结果 \(results.count) 首"
+                         : "上次结果 \(results.count) 首（改了关键词，点搜索刷新）")
                         .font(.headline)
                     ForEach(errors, id: \.self) { e in
                         Text(e).font(.caption).foregroundStyle(.orange)
@@ -1040,7 +1069,7 @@ struct SearchView: View {
                             Button { player.play(song: song, in: results) } label: {
                                 SongRow(song: song)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressScaleStyle())
                         }
                     }
                     .padding(.horizontal, 12)
@@ -1063,14 +1092,23 @@ struct SearchView: View {
 
     private func search() async {
         let kw = keyword.trimmingCharacters(in: .whitespaces).components(separatedBy: .whitespaces).filter{!$0.isEmpty}.joined(separator: " ")
-        guard !kw.isEmpty else { return }
+        guard !kw.isEmpty else {
+            // 空输入：就地提示并聚焦，不弹 toast、不假装搜过
+            inputNotice = true
+            fieldFocused = true
+            return
+        }
         fieldFocused = false
-        // 零音源搜了也白搜，别误导成「没搜到」：直接指路导入
+        // 零音源搜了也白搜，别误导成「没搜到」：回到导入引导态
         guard !store.enabledPlugins.isEmpty else {
+            searched = false
+            results = []
+            errors = []
             player.showToast("还没有启用的音源，先导入一个 JS 音源再搜")
             return
         }
         store.addSearchKeyword(kw)
+        lastQuery = kw
         results = []
         errors = []
         searching = true
@@ -1079,8 +1117,7 @@ struct SearchView: View {
         results = r.songs
         errors = r.errors
         searching = false
-        if results.isEmpty && !errors.isEmpty { player.showToast("网络不太稳，已保留输入，点搜索重试") }
-        else if results.isEmpty { player.showToast("没找到，换个歌名或歌手试试") }
+        // 失败/无匹配只在页面内给一个主提示，不再叠 toast 三种解释
     }
 }
 
@@ -1096,12 +1133,9 @@ struct SourcesView: View {
             List {
                 Section {
                     if store.plugins.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "puzzlepiece.extension")
-                                .font(.system(size: 34)).foregroundStyle(.secondary)
-                            Text("还没有音源").font(.headline)
-                            Text("导入一个你信任的 JS 音源，就能搜歌播放")
-                                .font(.subheadline).foregroundStyle(.secondary)
+                        VStack(spacing: 0) {
+                            EmptyStateView(title: "还没有音源",
+                                           detail: "导入一个你信任的 JS 音源，就能搜歌播放")
                             Button {
                                 store.installOrEnableDemo()
                                 player.showToast("示例音源已启用，去搜一首试试")
@@ -1113,9 +1147,9 @@ struct SourcesView: View {
                                     .background(MP.pink.opacity(0.14))
                                     .clipShape(Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressScaleStyle())
                         }
-                        .frame(maxWidth: .infinity).padding(.vertical, 18)
+                        .frame(maxWidth: .infinity).padding(.bottom, 18)
                         .listRowBackground(MP.card)
                     }
                     ForEach(store.plugins) { plugin in
@@ -1123,12 +1157,12 @@ struct SourcesView: View {
                             HStack(spacing: 8) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(MP.softGradient).frame(width: 36, height: 36)
+                                        .fill(MP.overlay).frame(width: 36, height: 36)
                                     Image(systemName: "puzzlepiece.extension.fill")
                                         .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(MP.pink)
                                 }
-                                Text(plugin.name).font(.headline).lineLimit(1)
+                                Text(plugin.name).font(.headline).lineLimit(2)
                                 if plugin.isDemo { badge("示例", .blue) }
                                 if plugin.isLX { badge("LX", MP.violet) }
                                 Spacer()
@@ -1218,7 +1252,7 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 24) {
                     profileHeader
                     playlistsSection
                     if !store.favorites.isEmpty {
@@ -1231,21 +1265,11 @@ struct LibraryView: View {
                     }
                     if store.favorites.isEmpty && store.history.isEmpty
                         && store.playlists.isEmpty {
-                        VStack(spacing: 12) {
-                            Image(systemName: "heart.slash")
-                                .font(.system(size: 40)).foregroundStyle(.secondary)
-                            Text("还没有收藏和播放记录")
-                                .foregroundStyle(.secondary)
-                            Button(action: goSearch) {
-                                Text("去搜歌")
-                                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
-                                    .padding(.horizontal, 26).frame(minHeight: 42)
-                                    .background(MP.gradient).clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 36)
+                        // 上方歌单区已有渐变主操作，这里动作降纯色
+                        EmptyStateView(title: "还没有收藏和播放记录",
+                                       detail: "搜一首歌播放，收藏和记录会出现在这里",
+                                       actionTitle: "去搜歌", action: goSearch,
+                                       gradientAction: false)
                         .background(MP.card)
                         .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
@@ -1322,35 +1346,23 @@ struct LibraryView: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
                         .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScaleStyle())
                 Button { showNewPlaylist = true } label: {
                     Label("新建", systemImage: "plus")
                         .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
                         .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScaleStyle())
             }
             if store.playlists.isEmpty {
                 VStack(spacing: 12) {
                     Text("还没有歌单，新建一个，或导入歌单链接")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    HStack(spacing: 12) {
-                        Button { showNewPlaylist = true } label: {
-                            Text("新建歌单")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
-                                .padding(.horizontal, 22).frame(minHeight: 42)
-                                .background(MP.gradient).clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        Button { showImport = true } label: {
-                            Text("导入歌单")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
-                                .padding(.horizontal, 22).frame(minHeight: 42)
-                                .background(MP.card).clipShape(Capsule())
-                                .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
+                    // 大字体放不下并排时上下排；次按钮深底配亮字（原 1.10:1 近乎隐形）
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { newPlaylistButton; importPlaylistButton }
+                        VStack(spacing: 12) { newPlaylistButton; importPlaylistButton }
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -1361,8 +1373,9 @@ struct LibraryView: View {
                 .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
                     .stroke(MP.cardStroke, lineWidth: 1))
             } else {
-                List {
-                    ForEach(store.playlists) { playlist in
+                // 按实际行高展开（大字体不裁切、末条可达），不再用数量×76 固定高度
+                VStack(spacing: 0) {
+                    ForEach(Array(store.playlists.enumerated()), id: \.element.id) { i, playlist in
                         NavigationLink {
                             PlaylistDetailView(playlistId: playlist.id)
                         } label: {
@@ -1371,39 +1384,37 @@ struct LibraryView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(playlist.name)
                                         .font(.body.weight(.semibold))
-                                        .lineLimit(1).truncationMode(.tail)
+                                        .foregroundStyle(MP.textPrimary)
+                                        .lineLimit(2).truncationMode(.tail)
                                     Text("\(playlist.songs.count) 首")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(MP.textSecondary)
                                 }
                                 Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(MP.textSecondary)
                             }
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .listRowBackground(MP.card)
-                        .swipeActions(edge: .trailing) {
+                        .buttonStyle(PressScaleStyle())
+                        .contextMenu {
+                            Button {
+                                renameText = playlist.name
+                                renameTarget = playlist
+                            } label: { Label("重命名", systemImage: "pencil") }
                             Button(role: .destructive) {
                                 let undo = store.deletePlaylistWithUndo(playlist)
                                 player.showToast("已删除歌单「\(playlist.name)」",
                                                  actionLabel: "撤销", action: undo)
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
+                            } label: { Label("删除", systemImage: "trash") }
                         }
-                        .swipeActions(edge: .leading) {
-                            Button {
-                                renameText = playlist.name
-                                renameTarget = playlist
-                            } label: {
-                                Label("重命名", systemImage: "pencil")
-                            }
-                            .tint(MP.violet)
+                        if i < store.playlists.count - 1 {
+                            Divider().overlay(MP.cardStroke).padding(.leading, 82)
                         }
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .scrollDisabled(true)
-                .frame(height: CGFloat(store.playlists.count) * 76)
                 .background(MP.card)
                 .clipShape(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: MP.cardRadius, style: .continuous)
@@ -1413,18 +1424,35 @@ struct LibraryView: View {
     }
 
 
+    private var newPlaylistButton: some View {
+        Button { showNewPlaylist = true } label: {
+            Text("新建歌单")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                .padding(.horizontal, 22).frame(minHeight: 44)
+                .background(MP.gradient).clipShape(Capsule())
+        }
+        .buttonStyle(PressScaleStyle())
+    }
+
+    private var importPlaylistButton: some View {
+        Button { showImport = true } label: {
+            Text("导入歌单")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.textPrimary)
+                .padding(.horizontal, 22).frame(minHeight: 44)
+                .background(MP.overlay).clipShape(Capsule())
+                .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
+        }
+        .buttonStyle(PressScaleStyle())
+    }
+
     private var profileHeader: some View {
         HStack(spacing: 14) {
-            ZStack {
-                Circle().fill(MP.softGradient).frame(width: 58, height: 58)
-                Image(systemName: "music.note")
-                    .font(.system(size: 25, weight: .bold)).foregroundStyle(.white)
-            }
+            ArcMotif(size: 52)
             VStack(alignment: .leading, spacing: 4) {
                 Text("我的音乐").font(.title2.weight(.bold))
                 Text("收藏 \(store.favorites.count) 首 · 听过 \(store.history.count) 首 · 音源 \(store.enabledPlugins.count) 个")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .font(.caption).foregroundStyle(MP.textSecondary)
+                    .lineLimit(2)
             }
             Spacer()
             NavigationLink {
@@ -1438,7 +1466,7 @@ struct LibraryView: View {
                     .clipShape(Circle())
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScaleStyle())
             .accessibilityLabel("设置")
         }
         .padding(16)
@@ -1465,14 +1493,14 @@ struct LibraryView: View {
                     }
                     .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
                     .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                     Button("完成") {
                         managingKind = nil
                         selectedKeys = []
                     }
                     .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                 } else {
                     Button("管理") {
                         managingKind = kind
@@ -1480,11 +1508,11 @@ struct LibraryView: View {
                     }
                     .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                     Button("清空") { clearKind = kind }
                         .font(.caption).foregroundStyle(.secondary)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressScaleStyle())
                 }
             }
             VStack(spacing: 2) {
@@ -1507,23 +1535,23 @@ struct LibraryView: View {
                                     .contentShape(Rectangle())
                                 CoverThumb(cover: song.cover, size: 44, corner: 8)
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(song.title).lineLimit(1)
+                                    Text(song.title).lineLimit(2)
                                         .truncationMode(.tail)
                                     Text(song.artist)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                        .lineLimit(1).truncationMode(.tail)
+                                        .font(.caption).foregroundStyle(MP.textSecondary)
+                                        .lineLimit(2).truncationMode(.tail)
                                 }
                                 Spacer()
                             }
                             .padding(.vertical, 5)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressScaleStyle())
                     } else {
                         Button { player.play(song: song, in: songs) } label: {
                             SongRow(song: song)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressScaleStyle())
                     }
                 }
             }
@@ -1546,13 +1574,15 @@ struct LibraryView: View {
                     Text(selectedKeys.isEmpty
                          ? "选择要删除的歌曲"
                          : "删除所选 \(selectedKeys.count) 首")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(selectedKeys.isEmpty
+                                         ? MP.textSecondary : Color.white)
                         .frame(maxWidth: .infinity).frame(minHeight: 46)
                         .background(selectedKeys.isEmpty
-                                    ? Color.white.opacity(0.12) : Color.red.opacity(0.85))
+                                    ? MP.overlay : Color.red.opacity(0.85))
                         .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScaleStyle())
                 .disabled(selectedKeys.isEmpty)
             }
         }
@@ -1572,10 +1602,14 @@ struct MiniPlayer: View {
                 HStack(spacing: 12) {
                     CoverThumb(cover: song.cover, size: 42, corner: 8)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            .truncationMode(.tail).minimumScaleFactor(0.85)
-                        Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            .truncationMode(.tail).minimumScaleFactor(0.85)
+                        Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            .truncationMode(.tail)
+                        Text(player.isLoading ? "加载中 · \(song.artist)"
+                             : (player.isPlaying ? song.artist : "已暂停 · \(song.artist)"))
+                            .font(.caption)
+                            .foregroundStyle(player.isPlaying || player.isLoading
+                                             ? MP.textSecondary : MP.gold)
+                            .lineLimit(1).truncationMode(.tail)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Button { showQueue = true } label: {
@@ -1584,34 +1618,38 @@ struct MiniPlayer: View {
                             .foregroundStyle(.white.opacity(0.85))
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                     .accessibilityLabel("播放队列")
                     Button { player.toggle() } label: {
                         ZStack {
-                            Circle().fill(MP.gradient).frame(width: 38, height: 38)
+                            Circle().fill(MP.pink).frame(width: 38, height: 38)
+                            if player.isLoading {
+                                ProgressView().tint(MP.onGradient).scaleEffect(0.8)
+                            } else {
+                                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(MP.onGradient)
+                                    .offset(x: player.isPlaying ? 0 : 1)
+                            }
                         }
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                        .overlay {
-                            Image(systemName: player.visualPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(.white)
-                                .offset(x: player.visualPlaying ? 0 : 1)
-                        }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
+                    .accessibilityLabel(player.isLoading ? "加载中"
+                                        : (player.isPlaying ? "暂停" : "播放"))
                     Button { player.next() } label: {
                         Image(systemName: "forward.fill").font(.title3)
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Rectangle().fill(Color.white.opacity(0.12))
-                        Rectangle().fill(MP.gradient)
+                        Rectangle().fill(MP.gold)
                             .frame(width: geo.size.width * progressFraction)
                     }
                 }

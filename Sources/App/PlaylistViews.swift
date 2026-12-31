@@ -89,7 +89,7 @@ struct PlaylistDetailView: View {
             if let playlist {
                 content(playlist)
             } else {
-                Text("歌单已删除").foregroundStyle(.secondary)
+                EmptyStateView(title: "歌单已删除", detail: "这个歌单已经不存在了")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(MP.bg.ignoresSafeArea())
             }
@@ -128,22 +128,16 @@ struct PlaylistDetailView: View {
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                     }
-                    HStack(spacing: 12) {
-                        Button { playAll(playlist, shuffle: false) } label: {
-                            Label("播放全部", systemImage: "play.fill")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
-                                .frame(maxWidth: .infinity).frame(minHeight: 44)
-                                .background(MP.gradient).clipShape(Capsule())
+                    // 大字体上下排；次按钮深底亮字（原 1.10:1 近乎隐形）
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            playAllButton(playlist, shuffle: false)
+                            playAllButton(playlist, shuffle: true)
                         }
-                        .buttonStyle(.plain)
-                        Button { playAll(playlist, shuffle: true) } label: {
-                            Label("随机播放", systemImage: "shuffle")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
-                                .frame(maxWidth: .infinity).frame(minHeight: 44)
-                                .background(MP.card).clipShape(Capsule())
-                                .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
+                        VStack(spacing: 12) {
+                            playAllButton(playlist, shuffle: false)
+                            playAllButton(playlist, shuffle: true)
                         }
-                        .buttonStyle(.plain)
                     }
                     .disabled(playlist.songs.isEmpty)
                     .opacity(playlist.songs.isEmpty ? 0.45 : 1)
@@ -154,15 +148,17 @@ struct PlaylistDetailView: View {
             }
             Section {
                 if playlist.songs.isEmpty {
-                    Text("还没有歌曲，长按任意歌曲可以加入歌单")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    // 顶部已有播放动作，空状态不重复给动作
+                    EmptyStateView(title: "还没有歌曲",
+                                   detail: "长按任意歌曲，或点歌曲右侧的更多，可以加入歌单")
                         .listRowBackground(MP.card)
+                        .listRowSeparator(.hidden)
                 } else {
                     ForEach(playlist.songs) { song in
                         Button { player.play(song: song, in: playlist.songs) } label: {
                             SongRow(song: song)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressScaleStyle())
                         .listRowBackground(MP.card)
                     }
                     .onDelete { offsets in
@@ -183,6 +179,21 @@ struct PlaylistDetailView: View {
             Button("保存") { store.renamePlaylist(playlist, to: renameText) }
             Button("取消", role: .cancel) {}
         }
+    }
+
+    private func playAllButton(_ playlist: Playlist, shuffle: Bool) -> some View {
+        Button { playAll(playlist, shuffle: shuffle) } label: {
+            Label(shuffle ? "随机播放" : "播放全部",
+                  systemImage: shuffle ? "shuffle" : "play.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(shuffle ? MP.textPrimary : MP.onGradient)
+                .frame(maxWidth: .infinity).frame(minHeight: 44)
+                .background(shuffle ? AnyShapeStyle(MP.overlay)
+                                    : AnyShapeStyle(MP.gradient))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(MP.cardStroke, lineWidth: shuffle ? 1 : 0))
+        }
+        .buttonStyle(PressScaleStyle())
     }
 
     private func playAll(_ playlist: Playlist, shuffle: Bool) {
@@ -222,14 +233,20 @@ struct ImportPlaylistView: View {
                             .stroke(MP.cardStroke, lineWidth: 1))
                     Button { Task { await parse() } } label: {
                         HStack(spacing: 8) {
-                            if loading { ProgressView().tint(.white) }
+                            if loading {
+                                ProgressView().tint(preview == nil
+                                                    ? MP.onGradient : MP.textPrimary)
+                            }
                             Text(loading ? "解析中…" : "解析歌单")
                         }
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(preview == nil ? MP.onGradient : MP.textPrimary)
                         .frame(maxWidth: .infinity).frame(minHeight: 46)
-                        .background(MP.gradient).clipShape(Capsule())
+                        .background(preview == nil ? AnyShapeStyle(MP.gradient)
+                                                   : AnyShapeStyle(MP.overlay))
+                        .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                     .disabled(loading || linkText.trimmingCharacters(in: .whitespaces).isEmpty)
                     .opacity(linkText.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
 
@@ -290,7 +307,7 @@ struct ImportPlaylistView: View {
                     .frame(maxWidth: .infinity).frame(minHeight: 46)
                     .background(MP.gradient).clipShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScaleStyle())
         }
         .padding(16)
         .background(MP.card)

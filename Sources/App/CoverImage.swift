@@ -52,9 +52,15 @@ struct CachedCover<Placeholder: View>: View {
     }
 
     private func load() async {
-        guard let cover, let url = URL(string: cover) else { return }
+        // 新曲无图/坏图：清掉旧封面显示本曲占位，不残留上一首的图
+        guard let cover, let url = URL(string: cover) else {
+            image = nil; imageKey = nil; return
+        }
         if imageKey == cover { return }
-        guard let loaded = await CoverImageCache.shared.image(for: url) else { return }
+        guard let loaded = await CoverImageCache.shared.image(for: url) else {
+            if imageKey != cover { image = nil; imageKey = nil }
+            return
+        }
         if Task.isCancelled { return }
         image = loaded
         imageKey = cover
