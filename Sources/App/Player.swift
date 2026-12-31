@@ -19,7 +19,7 @@ final class Player: ObservableObject {
     @Published var shuffle = false
     /// 本次运行内确认无可用音源的歌曲（uniqueKey），列表里灰显+“暂无音源”标签
     @Published var failedKeys: Set<String> = []
-    /// 非阻塞提示（自动跳过/切换平台），2.5 秒自动消失，不再弹阻塞 alert
+    /// 非阻塞提示（自动跳过/继续播放），2.5 秒自动消失，不再弹阻塞 alert
     @Published var toast: String?
     /// toast 上的操作按钮（如「撤销」），5 秒内可点
     @Published var toastActionLabel: String?
@@ -218,7 +218,7 @@ final class Player: ObservableObject {
                               store: store, runtime: runtime, generation: generation,
                               resumeAt: resumeAt, autoplay: autoplay)
             store.recordHealth(pluginId: plugin.id, success: true)
-            showToast("已切换到\(PlatformSearch.platformName(other))继续播放")
+            showToast("已为你继续播放")
             return true
         } catch {
             store.recordHealth(pluginId: plugin.id, success: false, error: error)

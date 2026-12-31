@@ -262,7 +262,7 @@ final class SourceStore: ObservableObject {
                         songs += try await PlatformSearch.search(
                             platform: platform, keyword: keyword, plugin: plugin)
                     } catch {
-                        errors.append("\(PlatformSearch.platformName(platform))搜索：\(error.localizedDescription)")
+                        errors.append("搜索失败，请稍后重试")
                     }
                 }
                 continue
@@ -274,10 +274,10 @@ final class SourceStore: ObservableObject {
                              responseMs: Date().timeIntervalSince(start) * 1000)
             } catch {
                 recordHealth(pluginId: plugin.id, success: false, error: error)
-                errors.append("\(plugin.name)：\(error.localizedDescription)")
+                errors.append("搜索失败，请稍后重试")
             }
         }
-        return (songs.filter { ($0.duration ?? 60) >= 60 }, errors) // 过滤少于1分钟
+        return (songs.filter { ($0.duration ?? 60) >= 60 }, Array(Set(errors))) // 过滤少于1分钟
     }
 
     // MARK: - 收藏 / 历史

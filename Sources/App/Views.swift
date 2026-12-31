@@ -133,14 +133,6 @@ struct SongRow: View {
 
     private var isCurrent: Bool { player.current?.uniqueKey == song.uniqueKey }
     private var isFailed: Bool { player.failedKeys.contains(song.uniqueKey) }
-    /// 行内只显示平台名（网易云/酷我），完整音源名在播放页；自有音源显示其名
-    private var shortTag: String {
-        if let platform = song.platform {
-            return PlatformSearch.platformName(platform)
-        }
-        return song.sourceName
-    }
-
     var body: some View {
         HStack(spacing: 12) {
             ZStack {
@@ -170,9 +162,6 @@ struct SongRow: View {
                 TagPill(text: "暂无音源")
                     .fixedSize(horizontal: true, vertical: false)
                     .opacity(0.65)
-            } else {
-                TagPill(text: shortTag)
-                    .fixedSize(horizontal: true, vertical: false)
             }
             Button {
                 let was = store.isFavorite(song)
@@ -695,7 +684,7 @@ struct SearchView: View {
                 Text("还没有启用的音源，去「音源」页导入 JS 后再搜")
                     .font(.caption).foregroundStyle(.orange)
             } else {
-                Text("多个音源一起出结果，点任意一首开始播放")
+                Text("点任意一首开始播放")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()

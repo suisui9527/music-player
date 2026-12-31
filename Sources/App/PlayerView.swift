@@ -441,7 +441,7 @@ struct PlayerView: View {
                     .frame(maxWidth: .infinity,
                            alignment: theme == .classic ? .leading : .center)
                     .frame(height: 96)
-                Text("这个音源没有歌词 · 点任意处回唱片")
+                Text("暂无歌词 · 点任意处回唱片")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
