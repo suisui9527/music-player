@@ -136,6 +136,7 @@ struct ContentView: View {
                 .tag(3)
         }
         .tint(MP.pink)
+        .environment(\.goSearchTab, { tab = 1 })
         .toolbarBackground(MP.bg.opacity(0.92), for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
         .safeAreaInset(edge: .bottom) {
@@ -1126,6 +1127,7 @@ struct SearchView: View {
 struct SourcesView: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
+    @Environment(\.goSearchTab) private var goSearchTab
 
     var body: some View {
         NavigationStack {
@@ -1139,6 +1141,7 @@ struct SourcesView: View {
                             Button {
                                 store.installOrEnableDemo()
                                 player.showToast("示例音源已启用，去搜一首试试")
+                                goSearchTab()
                             } label: {
                                 Text("没音源？先体验演示（30 秒试听）")
                                     .font(.subheadline.weight(.semibold))
@@ -1595,6 +1598,7 @@ struct MiniPlayer: View {
     @EnvironmentObject var player: Player
     let onTap: () -> Void
     @State private var showQueue = false
+    @State private var pressed = false
 
     var body: some View {
         if let song = player.current {
@@ -1661,7 +1665,18 @@ struct MiniPlayer: View {
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(MP.cardStroke, lineWidth: 1))
             .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            // 整条按压反馈与 PressScaleStyle 同节奏（0.97 / 80ms 按下、140ms 回弹）；
+            // simultaneous 不抢子按钮的点击
+            .scaleEffect(pressed ? 0.97 : 1)
+            .animation(.timingCurve(0.2, 0, 0, 1, duration: pressed ? 0.08 : 0.14),
+                       value: pressed)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in pressed = true }
+                    .onEnded { _ in pressed = false })
             .onTapGesture { onTap() }
+            .accessibilityAddTraits(.isButton)
             .sheet(isPresented: $showQueue) { QueueView() }
         }
     }

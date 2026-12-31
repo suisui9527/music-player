@@ -19,24 +19,56 @@ struct PlayerView: View {
     @State private var showSwipeHint = false
     @State private var showQueue = false
     @State private var hintPulse = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    // 歌词/标题字号随 Dynamic Type 缩放（基准值为默认字号下的尺寸）
+    @ScaledMetric(relativeTo: .largeTitle) private var vividLyricSize: CGFloat = 38
+    @ScaledMetric(relativeTo: .title) private var classicLyricSize: CGFloat = 29
+    @ScaledMetric(relativeTo: .title3) private var minimalLyricSize: CGFloat = 21
+    @ScaledMetric(relativeTo: .largeTitle) private var preludeTitleSize: CGFloat = 30
+    @ScaledMetric(relativeTo: .headline) private var previewVividSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .headline) private var previewClassicSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var previewMinimalSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .body) private var neighborNearSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var neighborFarSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .body) private var lyricSpacing: CGFloat = 12
+    @ScaledMetric(relativeTo: .headline) private var previewMinHeight: CGFloat = 26
+
+    private var isAccessibilityType: Bool { dynamicTypeSize.isAccessibilitySize }
+    /// 大字体时放宽宽度封顶的倍数，避免字号被屏宽封死、也避免 AX 档溢出重叠
+    private var typeCapFactor: CGFloat {
+        switch dynamicTypeSize {
+        case .accessibility3, .accessibility4, .accessibility5: return 1.65
+        case .accessibility2: return 1.5
+        case .accessibility1: return 1.35
+        case .xxxLarge: return 1.2
+        case .xxLarge: return 1.1
+        default: return 1
+        }
+    }
 
     private var theme: LyricTheme { LyricTheme(rawValue: themeRaw) ?? .vivid }
 
-    /// 当前配色：优先封面真取色，无封面/取色失败回退按歌曲哈希的固定配色
-    private var palette: [Color] {
+    /// 氛围配色（仅背景光晕）：优先封面真取色，无封面回退粉金变体。
+    /// 主按钮/进度/歌词状态/母题等 UI 色一律只用 MP.pink / MP.gold，
+    /// 不随封面或哈希变色（DESIGN-REVIEW2 §5.1.6）。
+    private var ambiencePalette: [Color] {
         if let extractedPalette, extractedPalette.count >= 2 {
             return extractedPalette
         }
         return hashPalette
     }
 
+    /// 无封面时的粉金变体（深浅粉 × 金的组合，不引入蓝青绿等第三色相）
     private var hashPalette: [Color] {
+        let deepPink = Color(red: 0.94, green: 0.36, blue: 0.50)
+        let softPink = Color(red: 1.0, green: 0.62, blue: 0.68)
+        let deepGold = Color(red: 0.91, green: 0.66, blue: 0.36)
         let palettes: [[Color]] = [
-            [MP.pink, MP.gold, MP.violet],
-            [.blue, .cyan, .indigo],
-            [.green, .mint, .teal],
-            [MP.violet, MP.pink, .red],
-            [MP.gold, .yellow, MP.pink],
+            [MP.pink, MP.gold],
+            [MP.gold, MP.pink],
+            [deepPink, MP.gold],
+            [softPink, deepGold],
+            [MP.pink, deepGold],
         ]
         let seed = abs((player.current?.uniqueKey ?? "").hashValue)
         return palettes[seed % palettes.count]
@@ -262,13 +294,13 @@ struct PlayerView: View {
             Color.black.opacity(0.58).ignoresSafeArea()
             if theme != .minimal {
                 ZStack {
-                    Circle().fill(palette[0]).frame(width: 320, height: 320)
+                    Circle().fill(ambiencePalette[0]).frame(width: 320, height: 320)
                         .offset(x: -140, y: -280)
-                    Circle().fill(palette[1]).frame(width: 280, height: 280)
+                    Circle().fill(ambiencePalette[1]).frame(width: 280, height: 280)
                         .offset(x: 160, y: 320)
                 }
                 .blur(radius: 100)
-                .opacity(theme == .vivid ? 0.4 : 0.25)
+                .opacity(theme == .vivid ? 0.28 : 0.18)
                 .ignoresSafeArea()
             }
         }
@@ -291,9 +323,12 @@ struct PlayerView: View {
             Spacer()
             VStack(spacing: 2) {
                 Text(player.current?.title ?? "")
-                    .font(.headline).lineLimit(2).multilineTextAlignment(.center)
+                    .font(.headline)
+                    .lineLimit(isAccessibilityType ? 3 : 2)
+                    .multilineTextAlignment(.center)
                 Text(player.current?.artist ?? "")
-                    .font(.caption).foregroundStyle(MP.textSecondary).lineLimit(1)
+                    .font(.caption).foregroundStyle(MP.textSecondary)
+                    .lineLimit(isAccessibilityType ? 2 : 1)
                     .truncationMode(.tail)
             }
             Spacer()
@@ -306,7 +341,7 @@ struct PlayerView: View {
     private func discArea(diameter: CGFloat, expand: Bool = true) -> some View {
         ZStack(alignment: .topTrailing) {
             VinylDisc(cover: player.current?.cover, isPlaying: player.visualPlaying,
-                      accent: palette[0], diameter: diameter)
+                      accent: MP.pink, diameter: diameter)
                 .frame(width: diameter, height: diameter)
             tonearm(scale: diameter / 262)
                 .offset(x: -diameter * 0.07, y: -6)
@@ -326,7 +361,7 @@ struct PlayerView: View {
                 .fill(Color(white: 0.85))
                 .frame(width: 22, height: 22)
                 .shadow(color: .black.opacity(0.5), radius: 5)
-            Circle().fill(palette[0]).frame(width: 9, height: 9)
+            Circle().fill(MP.pink).frame(width: 9, height: 9)
                 .offset(y: 124)
         }
         .scaleEffect(scale, anchor: .top)
@@ -348,7 +383,7 @@ struct PlayerView: View {
                     .lineLimit(2).multilineTextAlignment(.center)
             }
         }
-        .frame(minHeight: 26)
+        .frame(minHeight: min(previewMinHeight, 72))
         .padding(.top, 14)
         .animation(.easeInOut(duration: 0.3), value: idx)
     }
@@ -366,20 +401,23 @@ struct PlayerView: View {
         switch theme {
         case .vivid:
             Text(text)
-                .font(.system(size: 19, weight: .heavy))
+                .font(.system(size: previewVividSize, weight: .heavy))
                 .foregroundStyle(.white.opacity(bright ? 1 : 0.55))
-                .lineLimit(1).minimumScaleFactor(0.7)
+                .lineLimit(isAccessibilityType ? 2 : 1)
+                .minimumScaleFactor(isAccessibilityType ? 1 : 0.7)
         case .classic:
             Text(text)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: previewClassicSize, weight: .semibold))
                 .foregroundStyle(.white.opacity(bright ? 0.95 : 0.55))
-                .lineLimit(1).minimumScaleFactor(0.7)
+                .lineLimit(isAccessibilityType ? 2 : 1)
+                .minimumScaleFactor(isAccessibilityType ? 1 : 0.7)
         case .minimal:
             Text(text)
-                .font(.system(size: 15, weight: .light))
+                .font(.system(size: previewMinimalSize, weight: .light))
                 .tracking(2)
                 .foregroundStyle(.white.opacity(bright ? 0.9 : 0.55))
-                .lineLimit(1).minimumScaleFactor(0.7)
+                .lineLimit(isAccessibilityType ? 2 : 1)
+                .minimumScaleFactor(isAccessibilityType ? 1 : 0.7)
         }
     }
 
@@ -434,7 +472,7 @@ struct PlayerView: View {
                 VStack(spacing: 0) {
                     CoverThumb(cover: player.current?.cover,
                                size: max(120, min(w * 0.4, 180)), corner: 20)
-                        .shadow(color: palette[0].opacity(0.5), radius: 34)
+                        .shadow(color: MP.pink.opacity(0.5), radius: 34)
                     EmptyStateView(title: player.current?.title ?? "暂无歌词",
                                    detail: "暂无歌词 · 点任意处回唱片")
                 }
@@ -446,13 +484,18 @@ struct PlayerView: View {
             // 长句换行只在自己槽内长高，当前句中心不被邻句挤动
             GeometryReader { geo in
                 let idx = player.currentLyricIndex
-                let currentSlot = min(156, max(88, geo.size.height * 0.36))
-                let neighborSlot = min(58, max(38, geo.size.height * 0.13))
+                // 槽位随字号长高；无障碍字号下收起远邻句，给当前句让空间防重叠
+                let currentSlot = min(geo.size.height * 0.55,
+                                      max(88, geo.size.height * 0.36) * typeCapFactor)
+                let neighborSlot = min(geo.size.height * 0.22,
+                                       max(38, geo.size.height * 0.13) * typeCapFactor)
                 VStack(alignment: theme == .classic ? .leading : .center,
-                       spacing: theme == .minimal ? 14 : 12) {
-                    neighborLine(idx - 2, far: true, width: w)
-                        .frame(minHeight: neighborSlot,
-                               alignment: theme == .classic ? .leading : .center)
+                       spacing: min(theme == .minimal ? lyricSpacing + 2 : lyricSpacing, 24)) {
+                    if !isAccessibilityType {
+                        neighborLine(idx - 2, far: true, width: w)
+                            .frame(minHeight: neighborSlot,
+                                   alignment: theme == .classic ? .leading : .center)
+                    }
                     neighborLine(idx - 1, far: false, width: w)
                         .frame(minHeight: neighborSlot,
                                alignment: theme == .classic ? .leading : .center)
@@ -463,7 +506,8 @@ struct PlayerView: View {
                         } else {
                             // 前奏：不提前点亮首句，当前槽显示歌名
                             Text(player.current?.title ?? "")
-                                .font(.system(size: max(24, min(w * 0.085, 34)),
+                                .font(.system(size: min(preludeTitleSize,
+                                                        max(24, min(w * 0.085, 34)) * typeCapFactor),
                                               weight: .bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(3)
@@ -474,9 +518,11 @@ struct PlayerView: View {
                     neighborLine(idx + 1, far: false, width: w)
                         .frame(minHeight: neighborSlot,
                                alignment: theme == .classic ? .leading : .center)
-                    neighborLine(idx + 2, far: true, width: w)
-                        .frame(minHeight: neighborSlot,
-                               alignment: theme == .classic ? .leading : .center)
+                    if !isAccessibilityType {
+                        neighborLine(idx + 2, far: true, width: w)
+                            .frame(minHeight: neighborSlot,
+                                   alignment: theme == .classic ? .leading : .center)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: theme == .classic ? .leading : .center)
@@ -492,8 +538,10 @@ struct PlayerView: View {
     private func neighborLine(_ i: Int, far: Bool, width w: CGFloat) -> some View {
         if i >= 0, i < player.lyrics.count {
             Text(player.lyrics[i].text)
-                .font(.system(size: far ? 16
-                              : (theme == .minimal ? 15 : (w < 380 ? 16 : 19)),
+                .font(.system(size: min(far ? neighborFarSize
+                                        : (theme == .minimal ? neighborFarSize
+                                           : neighborNearSize),
+                                        19 * typeCapFactor),
                               weight: .medium))
                 .foregroundStyle(.white.opacity(far ? 0.45 : 0.65))
                 .lineLimit(2)
@@ -515,11 +563,13 @@ struct PlayerView: View {
         }
     }
 
+    /// 当前句字号：@ScaledMetric 随 Dynamic Type 缩放，
+    /// 上限为原屏宽基准 × typeCapFactor，大字体变大但不溢出重叠
     private func lyricFontSize(width w: CGFloat) -> CGFloat {
         switch theme {
-        case .vivid: return max(27, min(w * 0.098, 42))
-        case .classic: return max(22, min(w * 0.075, 32))
-        case .minimal: return max(18, min(w * 0.055, 24))
+        case .vivid: return min(vividLyricSize, max(27, min(w * 0.098, 42)) * typeCapFactor)
+        case .classic: return min(classicLyricSize, max(22, min(w * 0.075, 32)) * typeCapFactor)
+        case .minimal: return min(minimalLyricSize, max(18, min(w * 0.055, 24)) * typeCapFactor)
         }
     }
 
@@ -658,7 +708,7 @@ struct PlayerView: View {
                     scrubbing = editing
                     if !editing { player.seek(to: scrubValue) }
                 })
-            .tint(palette[0])
+            .tint(MP.pink)
             HStack {
                 Text(formatTime(scrubbing ? scrubValue : player.currentTime))
                 Spacer()
@@ -677,7 +727,7 @@ struct PlayerView: View {
             } label: {
                 Image(systemName: "shuffle")
                     .font(.system(size: 19))
-                    .foregroundStyle(player.shuffle ? palette[0] : .white.opacity(0.65))
+                    .foregroundStyle(player.shuffle ? MP.pink : .white.opacity(0.65))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
@@ -692,11 +742,10 @@ struct PlayerView: View {
                 ZStack {
                     // 播放页唯一渐变给主键；图标用深色，亮封面取色下也达标
                     Circle().fill(LinearGradient(
-                        colors: [palette[0], palette[1]],
+                        colors: [MP.pink, MP.gold],
                         startPoint: .leading, endPoint: .trailing))
                         .frame(width: compact ? 62 : 74, height: compact ? 62 : 74)
-                        .shadow(color: palette[0].opacity(0.55), radius: 20, y: 6)
-                        .animation(.easeInOut(duration: 0.45), value: palette[0])
+                        .shadow(color: MP.pink.opacity(0.55), radius: 20, y: 6)
                     if player.isLoading {
                         ProgressView().tint(MP.onGradient).scaleEffect(1.2)
                     } else {
@@ -724,7 +773,7 @@ struct PlayerView: View {
             } label: {
                 Image(systemName: player.repeatOne ? "repeat.1" : "repeat")
                     .font(.system(size: 19))
-                    .foregroundStyle(player.repeatOne ? palette[0] : .white.opacity(0.65))
+                    .foregroundStyle(player.repeatOne ? MP.pink : .white.opacity(0.65))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
@@ -773,11 +822,12 @@ struct VinylDisc: View {
 
     private var disc: some View {
         ZStack {
+            // 实色盘面 + 细环：播放页唯一 UI 渐变只留给播放主键
             Circle()
-                .fill(RadialGradient(colors: [Color(white: 0.16), Color(white: 0.03)],
-                                     center: .center, startRadius: diameter * 0.15,
-                                     endRadius: diameter * 0.61))
+                .fill(Color(white: 0.07))
                 .shadow(color: .black.opacity(0.65), radius: 26, y: 12)
+            Circle()
+                .stroke(Color.white.opacity(0.14), lineWidth: 1)
             // 唱片纹路
             ForEach([0.92, 0.82, 0.72, 0.62], id: \.self) { scale in
                 Circle()

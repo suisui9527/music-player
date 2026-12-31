@@ -137,6 +137,7 @@ struct SourceDiagnosticsView: View {
 struct OnboardingCard: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
+    @Environment(\.goSearchTab) private var goSearchTab
     @State private var expanded = true
 
     var body: some View {
@@ -169,6 +170,7 @@ struct OnboardingCard: View {
                 Button {
                     store.installOrEnableDemo()
                     player.showToast("示例音源已启用，去搜一首试试")
+                    goSearchTab()
                 } label: {
                     Text("没音源？先体验演示（30 秒试听）")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(MP.pink)

@@ -2,6 +2,19 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+// MARK: - 导入成功后去搜索 tab 的动作（根视图注入）
+
+private struct GoSearchTabKey: EnvironmentKey {
+    static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+    var goSearchTab: () -> Void {
+        get { self[GoSearchTabKey.self] }
+        set { self[GoSearchTabKey.self] = newValue }
+    }
+}
+
 // MARK: - Toast 操作按钮（撤销等）
 
 /// 带可选操作按钮的 toast 层：根视图 / 播放页 / 队列页共用，
@@ -262,6 +275,7 @@ struct SourceImportActions {
 struct SourceImportHost<Content: View>: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
+    @Environment(\.goSearchTab) private var goSearchTab
     @ViewBuilder let content: (SourceImportActions) -> Content
     @State private var showImporter = false
     @State private var showURLAlert = false
@@ -360,6 +374,8 @@ struct SourceImportHost<Content: View>: View {
         do {
             let plugin = try store.addPlugin(script: script)
             player.showToast("已导入「\(plugin.name)」，去搜歌吧")
+            // 明确的下一步：落到已有搜索 tab，不停在导入页
+            goSearchTab()
         } catch {
             player.showToast("导入失败：\(error.localizedDescription)")
         }
