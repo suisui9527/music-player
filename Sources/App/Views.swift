@@ -259,6 +259,8 @@ struct HomeView: View {
     let goSearch: () -> Void
     let goSources: () -> Void
     let goLibrary: () -> Void
+    @State private var randomLoading = false
+    @State private var showHotChart = false
 
     var body: some View {
         NavigationStack {
@@ -266,6 +268,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     header
                     searchBar
+                    discoverRow
                     if store.enabledPlugins.isEmpty {
                         OnboardingCard()
                     }
@@ -300,6 +303,7 @@ struct HomeView: View {
             }
             .background(MP.bg.ignoresSafeArea())
             .navigationBarHidden(true)
+            .sheet(isPresented: $showHotChart) { HotChartView() }
         }
     }
 
@@ -406,6 +410,99 @@ struct HomeView: View {
         }
         .buttonStyle(.plain)
     }
+
+    // MARK: - 随机听歌 / 热榜入口
+
+    private var discoverRow: some View {
+        HStack(spacing: 12) {
+            Button { Task { await playRandom() } } label: {
+                HStack(spacing: 10) {
+                    if randomLoading {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 20, weight: .bold))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(randomLoading ? "正在找歌…" : "随机听歌")
+                            .font(.headline).lineLimit(1)
+                        Text("不用选，点开就听")
+                            .font(.caption).opacity(0.85).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                .background(MP.gradient)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(randomLoading)
+            .accessibilityLabel("随机听歌")
+
+            Button { showHotChart = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(MP.gold)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("热榜").font(.headline).foregroundStyle(.primary).lineLimit(1)
+                        Text("大家都在听")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                .background(MP.card)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(MP.cardStroke, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("热榜")
+        }
+    }
+
+    /// 通用随机词池：热门/经典/流行/年份/心情，不含任何平台品牌
+    private static let randomKeywords = [
+        "热门歌曲", "经典老歌", "流行歌曲", "热歌", "经典情歌", "怀旧金曲",
+        "2024 热门", "2023 热门", "2022 热门", "90年代经典", "80年代经典",
+        "治愈歌曲", "伤感情歌", "励志歌曲", "夜晚听的歌", "开车听的歌",
+        "华语流行", "粤语经典", "民谣", "摇滚经典", "情歌对唱", "网络热歌"
+    ]
+
+    @MainActor
+    private func playRandom() async {
+        guard !randomLoading else { return }
+        guard !store.enabledPlugins.isEmpty else {
+            player.showToast("还没有启用的音源，先导入一个 JS 音源再听")
+            goSources()
+            return
+        }
+        randomLoading = true
+        defer { randomLoading = false }
+        // 随机抽词搜，空结果换词重试，最多 3 次
+        for keyword in Self.randomKeywords.shuffled().prefix(3) {
+            let result = await store.searchAll(keyword: keyword)
+            var seen = Set<String>()
+            let songs = result.songs
+                .filter { ($0.duration ?? 60) >= 60 }
+                .filter { seen.insert($0.title.lowercased() + "|" + $0.artist.lowercased()).inserted }
+            guard !songs.isEmpty else { continue }
+            let queue = Array(songs.shuffled().prefix(50))
+            player.shuffle = false
+            player.repeatOne = false
+            player.play(song: queue[0], in: queue)
+            player.showToast("随机听歌开始，下一首也是随机的")
+            return
+        }
+        player.showToast("随机听歌没找到歌", actionLabel: "重试") {
+            Task { @MainActor in await playRandom() }
+        }
+    }
+
 
     private var shortcuts: some View {
         HStack(spacing: 12) {
@@ -541,6 +638,170 @@ private var aboutCard: some View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
             .stroke(MP.cardStroke, lineWidth: 1))
+    }
+}
+
+
+// MARK: - 热榜
+
+/// 热榜：无内置榜单接口时，用通用热词搜索聚合，按搜索顺序排名展示。
+/// 不显示任何平台/音源名称。
+struct HotChartView: View {
+    @EnvironmentObject var store: SourceStore
+    @EnvironmentObject var player: Player
+    @Environment(\.dismiss) private var dismiss
+    @State private var songs: [Song] = []
+    @State private var loading = false
+    @State private var failed = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if loading && songs.isEmpty {
+                    VStack(spacing: 14) {
+                        ProgressView().tint(MP.pink)
+                        Text("正在加载热榜…").foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if songs.isEmpty {
+                    VStack(spacing: 14) {
+                        Image(systemName: "flame")
+                            .font(.system(size: 40)).foregroundStyle(MP.gold)
+                        Text(failed ? "热榜加载失败" : "热榜暂时没有歌")
+                            .font(.headline)
+                        Text(store.enabledPlugins.isEmpty
+                             ? "先导入一个 JS 音源，再来看热榜"
+                             : "检查网络后重试")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button { Task { await load() } } label: {
+                            Text("重试")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, 28).frame(height: 42)
+                                .background(MP.gradient).clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(24)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            actionRow
+                            VStack(spacing: 2) {
+                                ForEach(Array(songs.enumerated()), id: \.element.uniqueKey) { i, song in
+                                    HStack(spacing: 10) {
+                                        Text("\(i + 1)")
+                                            .font(.system(size: i < 3 ? 20 : 16,
+                                                          weight: .heavy, design: .rounded))
+                                            .foregroundStyle(i < 3 ? MP.pink : Color.secondary)
+                                            .frame(width: 34, alignment: .center)
+                                            .lineLimit(1).minimumScaleFactor(0.7)
+                                        Button { player.play(song: song, in: songs) } label: {
+                                            SongRow(song: song)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(MP.card)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(MP.cardStroke, lineWidth: 1))
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 10)
+                        .padding(.bottom, 90)
+                        .frame(maxWidth: MP.contentMaxWidth)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .background(MP.bg.ignoresSafeArea())
+            .navigationTitle("热榜")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { Task { await load() } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(loading)
+                    .accessibilityLabel("刷新热榜")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .overlay { ToastOverlay(bottomPadding: 24) }
+            .task { if songs.isEmpty { await load() } }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 12) {
+            Button {
+                guard let first = songs.first else { return }
+                player.shuffle = false
+                player.repeatOne = false
+                player.play(song: first, in: songs)
+            } label: {
+                Label("全部播放", systemImage: "play.fill")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(MP.gradient)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            Button {
+                let queue = songs.shuffled()
+                guard let first = queue.first else { return }
+                player.shuffle = false
+                player.repeatOne = false
+                player.play(song: first, in: queue)
+                player.showToast("热榜随机播放")
+            } label: {
+                Label("随机播放", systemImage: "shuffle")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(MP.card)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(MP.cardStroke, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @MainActor
+    private func load() async {
+        guard !loading else { return }
+        guard !store.enabledPlugins.isEmpty else {
+            failed = true
+            player.showToast("还没有启用的音源，先导入一个 JS 音源再看热榜")
+            return
+        }
+        loading = true
+        failed = false
+        defer { loading = false }
+        var seen = Set<String>()
+        var merged: [Song] = []
+        for keyword in ["热门歌曲", "排行榜", "热歌榜"] {
+            let result = await store.searchAll(keyword: keyword)
+            for song in result.songs where (song.duration ?? 60) >= 60 {
+                let key = song.title.lowercased() + "|" + song.artist.lowercased()
+                if seen.insert(key).inserted { merged.append(song) }
+            }
+            if merged.count >= 50 { break }
+        }
+        songs = Array(merged.prefix(50))
+        if songs.isEmpty {
+            failed = true
+            player.showToast("热榜加载失败", actionLabel: "重试") {
+                Task { @MainActor in await load() }
+            }
+        }
     }
 }
 
