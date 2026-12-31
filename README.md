@@ -31,16 +31,19 @@ iOS 原生音乐播放器，导入你自己的 LX 格式 JS 音源就能听歌�
 
 ## 安装
 
-本项目不在 App Store 上架，需要自己签名安装（个人使用）。
+本项目不在 App Store 上架，需要自己签名安装（个人使用）。系统要求 iOS 16 或更高，iPhone / iPad。
 
-1. 到 [Releases](https://github.com/suisui9527/music-player/releases) 下载最新版 `MusicPlayer-unsigned.ipa`（未签名包）
-2. 用自签工具装到 iPhone，任选其一：
-   - **Sideloadly**（Windows / macOS）：连上手机，拖入 IPA，填自己的 Apple ID，点 Start
-   - **AltStore / SideStore**：按各自教程导入 IPA 安装；SideStore 可在 Wi-Fi 下自动续签
-3. 首次打开如果提示「未受信任的开发者」：到 iPhone「设置 → 通用 → VPN 与设备管理」，信任你的 Apple ID 开发者证书
-4. 系统要求：iOS 16 或更高，iPhone / iPad
+> **先说清**：免费 Apple ID 签名有效期 **7 天**，到期 App 打不开，覆盖重装一次就好（收藏、历史、音源都不丢）；免费账号同时最多装 3 个自签 App。付费开发者账号有效期 1 年。SideStore 可以在 Wi-Fi 下自动续签，省得每周手动来一遍。请勿购买来路不明的企业证书，掉签和封号风险高。
 
-> 免费 Apple ID 签名有效期 **7 天**，到期需重新签名安装（覆盖安装不丢数据）；免费账号同时最多装 3 个自签 App。付费开发者账号签名有效期为 1 年。请勿购买来路不明的企业证书，掉签和封号风险高。
+1. 到 [Releases](https://github.com/suisui9527/music-player/releases) 下载最新版 `MusicPlayer-unsigned.ipa`（未签名包，不能直接装）
+2. 电脑装自签工具，任选其一：
+   - **Sideloadly**（[sideloadly.io](https://sideloadly.io)，Windows / macOS）：Windows 还需先装 iTunes 或 Apple Devices（提供驱动），否则识别不到手机
+   - **AltStore / SideStore**：按各自教程导入 IPA 安装
+3. 数据线连上 iPhone，解锁屏幕，弹出「信任此电脑」点信任；把 IPA 拖进 Sideloadly，填自己的 Apple ID，点 Start，等它装完
+4. iOS 16+ 还要开开发者模式：iPhone「设置 → 隐私与安全性 → 开发者模式」打开，按提示重启并确认（只开一次）
+5. 首次打开如果提示「未受信任的开发者」：到「设置 → 通用 → VPN 与设备管理」，点你的 Apple ID，信任开发者证书，再回桌面打开
+
+装好打开 App，首页有三步引导：导入你自己的 JS 音源 → 确认它要访问的域名 → 搜歌。没音源想先看看界面，引导里有「体验演示」（iTunes 30 秒试听示例，可删除）。
 
 ## 导入音源
 
@@ -77,7 +80,7 @@ open FoliaPlayer.xcodeproj   # 在 Xcode 里选自己的签名团队后运行
 
 - 内置平台搜索目前覆盖 LX 格式中的 `wy` / `kw` 两个平台代码；音源声明了其他平台也不会出假结果，只是暂时搜不到
 - 歌词为 LRC 逐行数据，逐字填充是按行进度模拟的；翻译歌词暂不显示
-- 没有 CarPlay（蓝牙音频可用）、缓存下载、均衡器、歌单导入
+- 没有 CarPlay（蓝牙音频可用）、离线缓存下载、均衡器
 - 音频格式取决于系统解码：MP3 / AAC / FLAC / WAV 可播，OGG / Opus 不支持
 - 需要 AES / RSA、WebSocket、Node `require` / 文件系统或 DOM 的音源脚本可能无法运行
 

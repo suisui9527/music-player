@@ -767,6 +767,11 @@ struct SearchView: View {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
         fieldFocused = false
+        // 零音源搜了也白搜，别误导成「没搜到」：直接指路导入
+        guard !store.enabledPlugins.isEmpty else {
+            player.showToast("还没有启用的音源，先导入一个 JS 音源再搜")
+            return
+        }
         store.addSearchKeyword(kw)
         results = []
         errors = []
@@ -797,6 +802,18 @@ struct SourcesView: View {
                             Text("还没有音源").font(.headline)
                             Text("导入一个你信任的 JS 音源，就能搜歌播放")
                                 .font(.subheadline).foregroundStyle(.secondary)
+                            Button {
+                                store.installOrEnableDemo()
+                                player.showToast("示例音源已启用，去搜一首试试")
+                            } label: {
+                                Text("没音源？先体验演示（30 秒试听）")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(MP.pink)
+                                    .padding(.horizontal, 16).frame(height: 44)
+                                    .background(MP.pink.opacity(0.14))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
                         .frame(maxWidth: .infinity).padding(.vertical, 18)
                         .listRowBackground(MP.card)

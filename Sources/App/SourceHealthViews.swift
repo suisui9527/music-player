@@ -176,17 +176,17 @@ struct OnboardingCard: View {
                             .background(Color.white.opacity(0.1)).clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    Button {
-                        store.installOrEnableDemo()
-                        player.showToast("示例音源已启用，去搜一首试试")
-                    } label: {
-                        Text("体验演示")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(MP.pink)
-                            .padding(.horizontal, 14).frame(height: 44)
-                            .background(MP.pink.opacity(0.14)).clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
                 }
+                Button {
+                    store.installOrEnableDemo()
+                    player.showToast("示例音源已启用，去搜一首试试")
+                } label: {
+                    Text("没音源？先体验演示（30 秒试听）")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(MP.pink)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(MP.pink.opacity(0.14)).clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
                 Text("播放器默认不带任何音源，音源由你自己导入；只导入你信任来源的 JS。「体验演示」会启用内置示例脚本（iTunes 30 秒试听），不用可随时在音源页删除。")
                     .font(.caption).foregroundStyle(.secondary)
             }

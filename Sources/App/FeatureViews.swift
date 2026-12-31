@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 // MARK: - Toast 操作按钮（撤销等）
@@ -263,7 +264,15 @@ struct SourceImportHost<Content: View>: View {
     var body: some View {
         content(SourceImportActions(
             importFile: { showImporter = true },
-            importURL: { showURLAlert = true }))
+            importURL: {
+                // 剪贴板里正好是链接就预填，省去长按粘贴
+                if let clip = UIPasteboard.general.string?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   clip.hasPrefix("http://") || clip.hasPrefix("https://") {
+                    urlText = clip
+                }
+                showURLAlert = true
+            }))
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: [.data, .plainText]) { result in
             switch result {
@@ -303,7 +312,9 @@ struct SourceImportHost<Content: View>: View {
                 let domains = SourceStore.extractDomains(script)
                 let typeLine = SourceStore.isLXScript(script)
                     ? "类型：LX 音源（搜索走网易云/酷我，取链走这个 JS）\n" : ""
-                Text("\(meta.name) v\(meta.version)\n\(typeLine)将访问：\(domains.isEmpty ? "（代码里没写死域名）" : domains.joined(separator: "、"))\n只导入你信任来源的 JS。")
+                Text("\(meta.name) v\(meta.version)\n\(typeLine)将访问：\(domains.isEmpty ? "（代码里没写死域名）"
+                        : domains.prefix(6).joined(separator: "、")
+                            + (domains.count > 6 ? " 等共 \(domains.count) 个域名" : ""))\n只导入你信任来源的 JS。")
             }
         }
     }
