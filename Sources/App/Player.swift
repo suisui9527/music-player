@@ -3,6 +3,46 @@ import AVFoundation
 import MediaPlayer
 import UIKit
 
+/// 全局统一的播放展示状态（DESIGN-REVIEW3 §5.2 P0-2）：
+/// 优先级 加载/缓冲 > 暂无音源 > 正在播放 > 已暂停。
+/// 歌曲行、迷你条、播放页、队列共用这一处判定，失败永远不显示成已暂停，
+/// 状态词只在副标题出现一次，播放键只朗读下一步动作。
+enum PlaybackDisplayState: Equatable {
+    case loading
+    case unavailable
+    case playing
+    case paused
+
+    /// 副标题里的状态词（当前状态）
+    var label: String {
+        switch self {
+        case .loading: return "加载中"
+        case .unavailable: return "暂无音源"
+        case .playing: return "正在播放"
+        case .paused: return "已暂停"
+        }
+    }
+
+    /// 播放键的无障碍标签（下一步动作；加载中无动作，只报状态）
+    var playButtonLabel: String {
+        switch self {
+        case .loading: return "加载中"
+        case .unavailable: return "重试播放"
+        case .playing: return "暂停"
+        case .paused: return "播放"
+        }
+    }
+
+    /// 播放键图标（加载中用转圈，不取此值）
+    var playButtonSymbol: String {
+        switch self {
+        case .loading, .paused: return "play.fill"
+        case .unavailable: return "arrow.clockwise"
+        case .playing: return "pause.fill"
+        }
+    }
+}
+
 @MainActor
 final class Player: ObservableObject {
     @Published var queue: [Song] = []
@@ -10,6 +50,9 @@ final class Player: ObservableObject {
     @Published var isPlaying = false
     /// 切歌解析播放地址期间为 true；画面（唱臂/旋转/播放键）按 visualPlaying 显示，不闪烁
     @Published var isLoading = false
+    /// AVPlayer 缓冲等待中（timeControlStatus == waiting）：与解析加载同属「加载中」，
+    /// 不把缓冲误报成已暂停（DESIGN-REVIEW3 §5.2 P0-2）
+    @Published var isBuffering = false
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
     @Published var lyrics: [LyricLine] = []
@@ -49,6 +92,7 @@ final class Player: ObservableObject {
 
     private let avPlayer = AVPlayer()
     private var timeObserver: Any?
+    private var timeControlObservation: NSKeyValueObservation?
     weak var store: SourceStore?
 
     var current: Song? {
@@ -57,6 +101,15 @@ final class Player: ObservableObject {
 
     /// 视觉播放状态：加载新歌期间保持“播放中”外观，真正暂停才停
     var visualPlaying: Bool { isPlaying || isLoading }
+
+    /// 当前曲的统一展示状态：加载/缓冲优先，其次失败（暂无音源），
+    /// 再次播放，最后才是已暂停。停在失败曲目时 isPlaying=false，
+    /// 但这里先命中 unavailable，不会拼出「已暂停」。
+    var currentDisplayState: PlaybackDisplayState {
+        if isLoading || isBuffering { return .loading }
+        if let current, failedKeys.contains(current.uniqueKey) { return .unavailable }
+        return isPlaying ? .playing : .paused
+    }
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -77,6 +130,12 @@ final class Player: ObservableObject {
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.handleEnded() }
+        }
+        // 缓冲判定：等待播放即「加载中」；手动暂停时状态为 paused，不误报
+        timeControlObservation = avPlayer.observe(\.timeControlStatus,
+                                                  options: [.new]) { [weak self] player, _ in
+            let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            Task { @MainActor in self?.isBuffering = waiting }
         }
         setupRemoteCommands()
     }
@@ -217,6 +276,9 @@ final class Player: ObservableObject {
         if autoplay { avPlayer.play() }
         isPlaying = autoplay
         isLoading = false
+        // 刚起播先按缓冲显示「加载中」，timeControlStatus 转 playing 后自动解除；
+        // 不自动播放（暂停中切音质）则不是缓冲
+        isBuffering = autoplay
         currentTime = resumeAt
         duration = song.duration ?? 0
         store.addHistory(song)
@@ -357,6 +419,7 @@ final class Player: ObservableObject {
                                consecutiveSkips: Int) async {
         failedKeys.insert(song.uniqueKey)
         isPlaying = false
+        isBuffering = false
         if queue.count > 1, consecutiveSkips < 3 {
             showToast("《\(song.title)》暂无可用音源，已为你跳过")
             index = nextIndex()
@@ -380,8 +443,19 @@ final class Player: ObservableObject {
     }
 
     func toggle() {
-        if isLoading { return }
-        if isPlaying { avPlayer.pause() } else { avPlayer.play() }
+        if isLoading || current == nil { return }
+        // 停在失败曲目：播放键是「重试播放」，重新解析而不是对失效条目 play()
+        if currentDisplayState == .unavailable {
+            Task { await loadCurrent() }
+            return
+        }
+        if isPlaying {
+            avPlayer.pause()
+            isBuffering = false
+        } else {
+            avPlayer.play()
+            isBuffering = true
+        }
         isPlaying.toggle()
         updateNowPlayingTime()
     }
@@ -454,6 +528,7 @@ final class Player: ObservableObject {
         index = -1
         isPlaying = false
         isLoading = false
+        isBuffering = false
         currentTime = 0
         duration = 0
         lyrics = []
@@ -506,6 +581,7 @@ final class Player: ObservableObject {
             guard !Task.isCancelled else { return }
             avPlayer.pause()
             isPlaying = false
+            isBuffering = false
             avPlayer.volume = 1
             sleepEndsAt = nil
             sleepRemaining = 0

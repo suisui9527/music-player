@@ -59,6 +59,7 @@ struct AddToPlaylistControl: View {
                 .foregroundStyle(.white.opacity(0.85))
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
+        .accessibilityLabel("加入歌单")
         .alert("新建歌单", isPresented: $showNew) {
             TextField("歌单名", text: $newName)
             Button("创建并加入") {

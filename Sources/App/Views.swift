@@ -202,31 +202,45 @@ struct SongRow: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(.black.opacity(0.55))
                         .frame(width: 52, height: 52)
-                    if player.isLoading {
-                        ProgressView().tint(.white)
-                    } else {
-                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(player.isPlaying ? MP.pink : MP.gold)
+                    // 图标只是视觉提示，状态词只由副标题朗读一次（P0-2）
+                    Group {
+                        switch player.currentDisplayState {
+                        case .loading:
+                            ProgressView().tint(.white)
+                        case .unavailable:
+                            Image(systemName: "exclamationmark")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(MP.pink)
+                        case .playing:
+                            Image(systemName: "waveform")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(MP.pink)
+                        case .paused:
+                            Image(systemName: "pause.fill")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(MP.gold)
+                        }
                     }
+                    .accessibilityHidden(true)
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(song.title)
                     .font(.body.weight(isCurrent ? .semibold : .regular))
-                    .foregroundStyle(isFailed ? MP.textSecondary
-                                     : (isCurrent && player.isPlaying ? MP.pink
-                                        : MP.textPrimary))
+                    .foregroundStyle(isFailed && !(isCurrent && player.currentDisplayState == .loading)
+                                     ? MP.textSecondary
+                                     : (isCurrent && player.currentDisplayState == .playing
+                                        ? MP.pink : MP.textPrimary))
                     .lineLimit(2).truncationMode(.tail)
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(isCurrent && !player.isPlaying && !player.isLoading
-                                     ? MP.gold : MP.textSecondary)
+                    .foregroundStyle(subtitleColor)
                     .lineLimit(2).truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
-            if isFailed {
+            // 当前曲的状态词已在副标题里，标签只给非当前曲，避免同屏/读屏重复
+            if isFailed && !isCurrent {
                 TagPill(text: "暂无音源")
                     .fixedSize(horizontal: true, vertical: false)
                     .opacity(0.65)
@@ -318,10 +332,19 @@ struct SongRow: View {
         } else {
             base = song.artist
         }
-        // 当前曲状态写进文字：播放/暂停/加载不只靠颜色和图标区分，读屏也不误报
+        // 当前曲状态写进文字：统一走 currentDisplayState，
+        // 失败显示「暂无音源」、缓冲显示「加载中」，都不误报已暂停（P0-2）
         guard isCurrent else { return base }
-        if player.isLoading { return "加载中 · \(base)" }
-        return player.isPlaying ? "正在播放 · \(base)" : "已暂停 · \(base)"
+        return "\(player.currentDisplayState.label) · \(base)"
+    }
+
+    private var subtitleColor: Color {
+        guard isCurrent else { return MP.textSecondary }
+        switch player.currentDisplayState {
+        case .unavailable: return MP.pink
+        case .paused: return MP.gold
+        case .loading, .playing: return MP.textSecondary
+        }
     }
 }
 
@@ -1608,11 +1631,12 @@ struct MiniPlayer: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                             .truncationMode(.tail)
-                        Text(player.isLoading ? "加载中 · \(song.artist)"
-                             : (player.isPlaying ? song.artist : "已暂停 · \(song.artist)"))
+                        // 状态词只出现在这里一次；失败=暂无音源、缓冲=加载中（P0-2）
+                        Text(player.currentDisplayState == .playing
+                             ? song.artist
+                             : "\(player.currentDisplayState.label) · \(song.artist)")
                             .font(.caption)
-                            .foregroundStyle(player.isPlaying || player.isLoading
-                                             ? MP.textSecondary : MP.gold)
+                            .foregroundStyle(miniSubtitleColor)
                             .lineLimit(1).truncationMode(.tail)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1627,20 +1651,19 @@ struct MiniPlayer: View {
                     Button { player.toggle() } label: {
                         ZStack {
                             Circle().fill(MP.pink).frame(width: 38, height: 38)
-                            if player.isLoading {
+                            if player.currentDisplayState == .loading {
                                 ProgressView().tint(MP.onGradient).scaleEffect(0.8)
                             } else {
-                                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                Image(systemName: player.currentDisplayState.playButtonSymbol)
                                     .font(.system(size: 15, weight: .bold))
                                     .foregroundStyle(MP.onGradient)
-                                    .offset(x: player.isPlaying ? 0 : 1)
+                                    .offset(x: player.currentDisplayState == .paused ? 1 : 0)
                             }
                         }
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressScaleStyle())
-                    .accessibilityLabel(player.isLoading ? "加载中"
-                                        : (player.isPlaying ? "暂停" : "播放"))
+                    .accessibilityLabel(player.currentDisplayState.playButtonLabel)
                     Button { player.next() } label: {
                         Image(systemName: "forward.fill").font(.title3)
                             .foregroundStyle(.white)
@@ -1678,6 +1701,14 @@ struct MiniPlayer: View {
             .onTapGesture { onTap() }
             .accessibilityAddTraits(.isButton)
             .sheet(isPresented: $showQueue) { QueueView() }
+        }
+    }
+
+    private var miniSubtitleColor: Color {
+        switch player.currentDisplayState {
+        case .unavailable: return MP.pink
+        case .paused: return MP.gold
+        case .loading, .playing: return MP.textSecondary
         }
     }
 

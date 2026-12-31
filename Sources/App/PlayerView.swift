@@ -326,13 +326,29 @@ struct PlayerView: View {
                     .font(.headline)
                     .lineLimit(isAccessibilityType ? 3 : 2)
                     .multilineTextAlignment(.center)
-                Text(player.current?.artist ?? "")
-                    .font(.caption).foregroundStyle(MP.textSecondary)
+                // 状态词只在这里出现一次：失败=暂无音源、缓冲=加载中（P0-2）
+                Text(headerSubtitle)
+                    .font(.caption).foregroundStyle(headerSubtitleColor)
                     .lineLimit(isAccessibilityType ? 2 : 1)
                     .truncationMode(.tail)
             }
             Spacer()
             Color.clear.frame(width: 44, height: 44)
+        }
+    }
+
+    private var headerSubtitle: String {
+        guard let song = player.current else { return "" }
+        return player.currentDisplayState == .playing
+            ? song.artist
+            : "\(player.currentDisplayState.label) · \(song.artist)"
+    }
+
+    private var headerSubtitleColor: Color {
+        switch player.currentDisplayState {
+        // 白封面模型下粉色小字约 4.3:1 不过线，金色约 6.8:1（P0-3）
+        case .unavailable, .paused: return MP.gold
+        case .loading, .playing: return MP.textSecondary
         }
     }
 
@@ -402,20 +418,20 @@ struct PlayerView: View {
         case .vivid:
             Text(text)
                 .font(.system(size: previewVividSize, weight: .heavy))
-                .foregroundStyle(.white.opacity(bright ? 1 : 0.55))
+                .foregroundStyle(bright ? Color.white : MP.textSecondary)
                 .lineLimit(isAccessibilityType ? 2 : 1)
                 .minimumScaleFactor(isAccessibilityType ? 1 : 0.7)
         case .classic:
             Text(text)
                 .font(.system(size: previewClassicSize, weight: .semibold))
-                .foregroundStyle(.white.opacity(bright ? 0.95 : 0.55))
+                .foregroundStyle(bright ? Color.white.opacity(0.95) : MP.textSecondary)
                 .lineLimit(isAccessibilityType ? 2 : 1)
                 .minimumScaleFactor(isAccessibilityType ? 1 : 0.7)
         case .minimal:
             Text(text)
                 .font(.system(size: previewMinimalSize, weight: .light))
                 .tracking(2)
-                .foregroundStyle(.white.opacity(bright ? 0.9 : 0.55))
+                .foregroundStyle(bright ? Color.white.opacity(0.9) : MP.textSecondary)
                 .lineLimit(isAccessibilityType ? 2 : 1)
                 .minimumScaleFactor(isAccessibilityType ? 1 : 0.7)
         }
@@ -480,47 +496,54 @@ struct PlayerView: View {
                 .animation(.easeInOut(duration: 0.3), value: theme)
             }
         } else {
-            // 固定槽位：上下各两句 + 当前句都预留高度（首尾/前奏用空槽占位），
-            // 长句换行只在自己槽内长高，当前句中心不被邻句挤动
+            // 槽位按可用高度预算（P0-1）：先扣实际间距，再按估算行高
+            // 决定保留几句邻词——先收远邻、再收近邻，总高不超视口
+            // （300pt 视口在默认/XXXL/AX3 下都放得下）。
+            // 有富余时槽位向原期望高度扩张保稳定，扩张总量封顶在可用高度内。
             GeometryReader { geo in
                 let idx = player.currentLyricIndex
-                // 槽位随字号长高；无障碍字号下收起远邻句，给当前句让空间防重叠
-                let currentSlot = min(geo.size.height * 0.55,
-                                      max(88, geo.size.height * 0.36) * typeCapFactor)
-                let neighborSlot = min(geo.size.height * 0.22,
-                                       max(38, geo.size.height * 0.13) * typeCapFactor)
+                let isPrelude = !(idx >= 0 && idx < player.lyrics.count)
+                let currentText = isPrelude ? (player.current?.title ?? "")
+                                            : player.lyrics[idx].text
+                let layout = lyricLayout(idx: idx, isPrelude: isPrelude,
+                                         currentText: currentText, width: w,
+                                         available: geo.size.height,
+                                         textWidth: max(1, geo.size.width))
                 VStack(alignment: theme == .classic ? .leading : .center,
-                       spacing: min(theme == .minimal ? lyricSpacing + 2 : lyricSpacing, 24)) {
-                    if !isAccessibilityType {
+                       spacing: layout.spacing) {
+                    if layout.showFar {
                         neighborLine(idx - 2, far: true, width: w)
-                            .frame(minHeight: neighborSlot,
+                            .frame(minHeight: layout.farPrevSlot,
                                    alignment: theme == .classic ? .leading : .center)
                     }
-                    neighborLine(idx - 1, far: false, width: w)
-                        .frame(minHeight: neighborSlot,
-                               alignment: theme == .classic ? .leading : .center)
+                    if layout.showNear {
+                        neighborLine(idx - 1, far: false, width: w)
+                            .frame(minHeight: layout.nearPrevSlot,
+                                   alignment: theme == .classic ? .leading : .center)
+                    }
                     Group {
-                        if idx >= 0, idx < player.lyrics.count {
-                            currentLine(player.lyrics[idx].text, width: w,
-                                        progress: lineProgress)
-                        } else {
+                        if isPrelude {
                             // 前奏：不提前点亮首句，当前槽显示歌名
-                            Text(player.current?.title ?? "")
-                                .font(.system(size: min(preludeTitleSize,
-                                                        max(24, min(w * 0.085, 34)) * typeCapFactor),
-                                              weight: .bold))
+                            Text(currentText)
+                                .font(.system(size: layout.currentSize, weight: .bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(3)
+                        } else {
+                            currentLine(currentText, width: w,
+                                        progress: lineProgress,
+                                        fontSize: layout.currentSize)
                         }
                     }
-                    .frame(minHeight: currentSlot,
+                    .frame(minHeight: layout.currentSlot,
                            alignment: theme == .classic ? .leading : .center)
-                    neighborLine(idx + 1, far: false, width: w)
-                        .frame(minHeight: neighborSlot,
-                               alignment: theme == .classic ? .leading : .center)
-                    if !isAccessibilityType {
+                    if layout.showNear {
+                        neighborLine(idx + 1, far: false, width: w)
+                            .frame(minHeight: layout.nearNextSlot,
+                                   alignment: theme == .classic ? .leading : .center)
+                    }
+                    if layout.showFar {
                         neighborLine(idx + 2, far: true, width: w)
-                            .frame(minHeight: neighborSlot,
+                            .frame(minHeight: layout.farNextSlot,
                                    alignment: theme == .classic ? .leading : .center)
                     }
                 }
@@ -529,21 +552,161 @@ struct PlayerView: View {
                 .multilineTextAlignment(theme == .classic ? .leading : .center)
                 .animation(.easeInOut(duration: 0.35), value: idx)
                 .animation(.easeInOut(duration: 0.3), value: theme)
+                .animation(.easeInOut(duration: 0.35), value: layout.showFar)
+                .animation(.easeInOut(duration: 0.35), value: layout.showNear)
             }
         }
     }
 
-    /// 邻句：远邻/近邻透明度保证在深色衬底上可读；越界返回空占位保槽位
+    /// 歌词槽位预算结果：保留几句邻词 + 每槽高度 + 当前句字号
+    private struct LyricLayout {
+        let showFar: Bool
+        let showNear: Bool
+        let spacing: CGFloat
+        let currentSize: CGFloat
+        let farPrevSlot: CGFloat
+        let nearPrevSlot: CGFloat
+        let currentSlot: CGFloat
+        let nearNextSlot: CGFloat
+        let farNextSlot: CGFloat
+    }
+
+    /// 按可用高度预算槽位：扣实际间距，按估算行高先收远邻、再收近邻；
+    /// 富余空间让槽位向期望高度扩张，扩张后总高（含间距）不超可用高度。
+    private func lyricLayout(idx: Int, isPrelude: Bool, currentText: String,
+                             width w: CGFloat, available: CGFloat,
+                             textWidth: CGFloat) -> LyricLayout {
+        let spacing = min(theme == .minimal ? lyricSpacing + 2 : lyricSpacing, 24)
+        let baseSize = isPrelude
+            ? min(preludeTitleSize, max(24, min(w * 0.085, 34)) * typeCapFactor)
+            : lyricFontSize(width: w)
+        let currentLineSpacing: CGFloat = theme == .vivid ? 6
+            : (theme == .classic ? 5 : 8)
+        let currentTracking: CGFloat = !isPrelude && theme == .minimal ? 3 : 0
+        var currentSize = baseSize
+        var estCurrent = estimatedHeight(currentText, fontSize: currentSize,
+                                         width: textWidth,
+                                         maxLines: isPrelude ? 3 : nil,
+                                         lineSpacing: currentLineSpacing,
+                                         tracking: currentTracking)
+        // 单句本身就超高（极长句+大字体）：缩小字号保整句放得下，不被控件遮
+        if estCurrent > available, available > 0 {
+            currentSize = max(17, baseSize * available / estCurrent)
+            estCurrent = estimatedHeight(currentText, fontSize: currentSize,
+                                         width: textWidth,
+                                         maxLines: isPrelude ? 3 : nil,
+                                         lineSpacing: currentLineSpacing,
+                                         tracking: currentTracking)
+        }
+        let estFarPrev = estimatedNeighborHeight(idx - 2, far: true, width: textWidth)
+        let estNearPrev = estimatedNeighborHeight(idx - 1, far: false, width: textWidth)
+        let estNearNext = estimatedNeighborHeight(idx + 1, far: false, width: textWidth)
+        let estFarNext = estimatedNeighborHeight(idx + 2, far: true, width: textWidth)
+        // 先收远邻、再收近邻：按估算行高+实际间距判定，不再按字号档一刀切
+        let showFar = estCurrent + estNearPrev + estNearNext
+            + estFarPrev + estFarNext + spacing * 4 <= available
+        let showNear = showFar || estCurrent + estNearPrev + estNearNext
+            + spacing * 2 <= available
+        let desiredCurrent = max(estCurrent,
+                                 min(available * 0.55,
+                                     max(88, available * 0.36) * typeCapFactor))
+        let ests: [CGFloat] = showFar
+            ? [estFarPrev, estNearPrev, estCurrent, estNearNext, estFarNext]
+            : (showNear ? [estNearPrev, estCurrent, estNearNext] : [estCurrent])
+        let desireds: [CGFloat] = showFar
+            ? [desiredNeighborSlot(estFarPrev, available: available),
+               desiredNeighborSlot(estNearPrev, available: available),
+               desiredCurrent,
+               desiredNeighborSlot(estNearNext, available: available),
+               desiredNeighborSlot(estFarNext, available: available)]
+            : (showNear
+               ? [desiredNeighborSlot(estNearPrev, available: available),
+                  desiredCurrent,
+                  desiredNeighborSlot(estNearNext, available: available)]
+               : [desiredCurrent])
+        let gaps = CGFloat(max(ests.count - 1, 0)) * spacing
+        let leftover = max(0, available - gaps - ests.reduce(0, +))
+        let extra = desireds.reduce(0, +) - ests.reduce(0, +)
+        let expand = extra > 0 ? min(1, leftover / extra) : 0
+        return LyricLayout(
+            showFar: showFar, showNear: showNear, spacing: spacing,
+            currentSize: currentSize,
+            farPrevSlot: slotHeight(estFarPrev,
+                                    desired: desiredNeighborSlot(estFarPrev,
+                                                                 available: available),
+                                    expand: expand),
+            nearPrevSlot: slotHeight(estNearPrev,
+                                     desired: desiredNeighborSlot(estNearPrev,
+                                                                  available: available),
+                                     expand: expand),
+            currentSlot: slotHeight(estCurrent, desired: desiredCurrent,
+                                    expand: expand),
+            nearNextSlot: slotHeight(estNearNext,
+                                     desired: desiredNeighborSlot(estNearNext,
+                                                                  available: available),
+                                     expand: expand),
+            farNextSlot: slotHeight(estFarNext,
+                                    desired: desiredNeighborSlot(estFarNext,
+                                                                 available: available),
+                                    expand: expand))
+    }
+
+    /// 邻句期望槽高（空间富余时扩张到此为止，与旧固定槽位同公式）
+    private func desiredNeighborSlot(_ est: CGFloat, available: CGFloat) -> CGFloat {
+        max(est, min(available * 0.22, max(38, available * 0.13) * typeCapFactor))
+    }
+
+    /// 槽高 = 估算行高 + 按富余比例分到的扩张量；总和（含间距）不超可用高度
+    private func slotHeight(_ est: CGFloat, desired: CGFloat, expand: CGFloat) -> CGFloat {
+        est + max(0, desired - est) * expand
+    }
+
+    private func neighborFontSize(far: Bool) -> CGFloat {
+        min(far ? neighborFarSize
+                : (theme == .minimal ? neighborFarSize : neighborNearSize),
+            19 * typeCapFactor)
+    }
+
+    /// 估算文本宽度：全角约 1em、半角约 0.6em、空格 0.3em（偏保守）
+    private func estimatedTextWidth(_ text: String, fontSize: CGFloat,
+                                    tracking: CGFloat) -> CGFloat {
+        var em: CGFloat = 0
+        for scalar in text.unicodeScalars {
+            if scalar == " " { em += 0.3 }
+            else if scalar.value > 0x2E7F { em += 1.0 }
+            else { em += 0.6 }
+        }
+        return em * fontSize + tracking * CGFloat(text.count)
+    }
+
+    /// 估算文本高度：按估宽折行，行高 1.25em + 行距（偏保守，宁可先收邻句）
+    private func estimatedHeight(_ text: String, fontSize: CGFloat, width: CGFloat,
+                                 maxLines: Int?, lineSpacing: CGFloat,
+                                 tracking: CGFloat) -> CGFloat {
+        let textW = estimatedTextWidth(text, fontSize: fontSize, tracking: tracking)
+        var lines = max(1, Int(ceil(textW / max(width, 1))))
+        if let maxLines { lines = min(lines, maxLines) }
+        return CGFloat(lines) * fontSize * 1.25
+            + CGFloat(max(lines - 1, 0)) * lineSpacing
+    }
+
+    /// 邻句估算高度；越界（首尾/前奏）按单行占位，保当前句位置稳定
+    private func estimatedNeighborHeight(_ i: Int, far: Bool, width: CGFloat) -> CGFloat {
+        let size = neighborFontSize(far: far)
+        guard i >= 0, i < player.lyrics.count else { return size * 1.25 }
+        return estimatedHeight(player.lyrics[i].text, fontSize: size, width: width,
+                               maxLines: 2, lineSpacing: 0, tracking: 0)
+    }
+
+    /// 邻句：实色次文字（白封面模型约 5.5:1，过 4.5 线），
+    /// 远近靠字号/字重区分，不再用 45%/65% 白压对比度（P0-3）；越界空占位保槽位
     @ViewBuilder
     private func neighborLine(_ i: Int, far: Bool, width w: CGFloat) -> some View {
         if i >= 0, i < player.lyrics.count {
             Text(player.lyrics[i].text)
-                .font(.system(size: min(far ? neighborFarSize
-                                        : (theme == .minimal ? neighborFarSize
-                                           : neighborNearSize),
-                                        19 * typeCapFactor),
-                              weight: .medium))
-                .foregroundStyle(.white.opacity(far ? 0.45 : 0.65))
+                .font(.system(size: neighborFontSize(far: far),
+                              weight: far ? .regular : .semibold))
+                .foregroundStyle(MP.textSecondary)
                 .lineLimit(2)
         } else {
             Color.clear.frame(width: 1, height: 1)
@@ -553,12 +716,13 @@ struct PlayerView: View {
     /// 当前歌词行：单行保留逐字填充；折行时整句高亮
     /// （矩形遮罩盖多行会让各行左边同时变亮，误导唱到哪了）。
     @ViewBuilder
-    private func currentLine(_ text: String, width w: CGFloat, progress: Double = 1) -> some View {
-        if progress >= 1 || !isSingleLine(text, width: w) {
-            currentLineText(text, width: w, bright: true)
+    private func currentLine(_ text: String, width w: CGFloat, progress: Double = 1,
+                             fontSize: CGFloat) -> some View {
+        if progress >= 1 || !isSingleLine(text, width: w, fontSize: fontSize) {
+            currentLineText(text, width: w, bright: true, fontSize: fontSize)
         } else {
             karaokeText(progress: progress) { bright in
-                currentLineText(text, width: w, bright: bright)
+                currentLineText(text, width: w, bright: bright, fontSize: fontSize)
             }
         }
     }
@@ -573,126 +737,167 @@ struct PlayerView: View {
         }
     }
 
-    /// 估算是否单行放得下：全角字约 1em、半角约 0.55em、空格 0.3em，
-    /// 极简主题另加字距。估宽偏保守，宁可整句高亮也不误用遮罩。
-    private func isSingleLine(_ text: String, width w: CGFloat) -> Bool {
-        let size = lyricFontSize(width: w)
-        var em: CGFloat = 0
-        for scalar in text.unicodeScalars {
-            if scalar == " " { em += 0.3 }
-            else if scalar.value > 0x2E7F { em += 1.0 }
-            else { em += 0.55 }
-        }
-        let tracking: CGFloat = theme == .minimal ? 3 * CGFloat(text.count) : 0
-        return em * size + tracking <= max(200, min(w, 680) - 56)
+    /// 估算是否单行放得下（与槽位预算共用估宽，偏保守：
+    /// 宁可整句高亮也不误用遮罩）
+    private func isSingleLine(_ text: String, width w: CGFloat, fontSize: CGFloat) -> Bool {
+        estimatedTextWidth(text, fontSize: fontSize,
+                           tracking: theme == .minimal ? 3 : 0)
+            <= max(200, min(w, 680) - 56)
     }
 
     @ViewBuilder
-    private func currentLineText(_ text: String, width w: CGFloat, bright: Bool) -> some View {
+    private func currentLineText(_ text: String, width w: CGFloat, bright: Bool,
+                                 fontSize: CGFloat) -> some View {
         switch theme {
         case .vivid:
             Text(text)
-                .font(.system(size: lyricFontSize(width: w), weight: .heavy))
-                .foregroundStyle(.white.opacity(bright ? 1 : 0.55))
+                .font(.system(size: fontSize, weight: .heavy))
+                .foregroundStyle(bright ? Color.white : MP.textSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(6)
         case .classic:
             Text(text)
-                .font(.system(size: lyricFontSize(width: w), weight: .semibold))
-                .foregroundStyle(.white.opacity(bright ? 1 : 0.55))
+                .font(.system(size: fontSize, weight: .semibold))
+                .foregroundStyle(bright ? Color.white : MP.textSecondary)
                 .lineSpacing(5)
         case .minimal:
             Text(text)
-                .font(.system(size: lyricFontSize(width: w), weight: .light))
+                .font(.system(size: fontSize, weight: .light))
                 .tracking(3)
-                .foregroundStyle(.white.opacity(bright ? 0.95 : 0.55))
+                .foregroundStyle(bright ? Color.white.opacity(0.95) : MP.textSecondary)
                 .lineSpacing(8)
         }
     }
 
-    // MARK: - 操作行：收藏 / 来源 / 音质
+    // MARK: - 操作行：收藏 / 加歌单 / 音质 / 定时 / 队列 / 歌词
+    // 单排放不下（小屏、大字体、定时倒计时）时分两排，
+    // 每项触区始终 >=44，不截断、不重叠（P0-1）
 
     private var actionRow: some View {
-        HStack(spacing: 2) {
-            if let song = player.current {
-                Button {
-                    let was = store.isFavorite(song)
-                    store.toggleFavorite(song)
-                    player.showToast(was ? "已取消收藏" : "已收藏")
-                } label: {
-                    Image(systemName: store.isFavorite(song) ? "heart.fill" : "heart")
-                        .font(.system(size: 21))
-                        .foregroundStyle(store.isFavorite(song) ? MP.pink : .white.opacity(0.85))
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(PressScaleStyle())
-                AddToPlaylistControl(song: song)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 2) {
+                favoriteAndPlaylist
+                Spacer(minLength: 8)
+                qualityMenu
+                sleepMenu
+                queueButton
+                lyricsButton
             }
-            Spacer()
-            Menu {
-                ForEach(["128k", "320k", "flac"], id: \.self) { q in
-                    Button {
-                        player.setQuality(q)
-                    } label: {
-                        if player.quality == q {
-                            Label(q, systemImage: "checkmark")
-                        } else {
-                            Text(q)
-                        }
-                    }
+            VStack(spacing: 2) {
+                HStack(spacing: 2) {
+                    favoriteAndPlaylist
+                    Spacer(minLength: 8)
+                    qualityMenu
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "waveform")
-                    Text(player.quality)
+                HStack(spacing: 2) {
+                    sleepMenu
+                    queueButton
+                    lyricsButton
+                    Spacer(minLength: 8)
                 }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(.horizontal, 13).frame(minHeight: 44)
-                .background(Color.white.opacity(0.09))
-                .clipShape(Capsule())
             }
-            Menu {
-                Button("关闭") { player.setSleepTimer(minutes: nil) }
-                ForEach([15, 30, 45, 60], id: \.self) { m in
-                    Button("\(m) 分钟后停止") { player.setSleepTimer(minutes: m) }
-                }
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: player.sleepEndsAt == nil
-                          ? "moon.zzz" : "moon.zzz.fill")
-                    if player.sleepEndsAt != nil {
-                        Text(formatTime(player.sleepRemaining))
-                            .font(.caption.monospacedDigit())
-                    }
-                }
-                .font(.system(size: 17))
-                .foregroundStyle(player.sleepEndsAt == nil
-                                 ? .white.opacity(0.85) : MP.gold)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .accessibilityLabel("睡眠定时")
-            Button { showQueue = true } label: {
-                Image(systemName: "list.bullet")
-                    .font(.system(size: 19))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(PressScaleStyle())
-            .accessibilityLabel("播放队列")
-            Button {
-                withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() }
-            } label: {
-                Image(systemName: showLyrics ? "opticaldisc" : "text.quote")
-                    .font(.system(size: 19))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(PressScaleStyle())
         }
         .frame(minHeight: 44)
         .padding(.bottom, 4)
+    }
+
+    @ViewBuilder
+    private var favoriteAndPlaylist: some View {
+        if let song = player.current {
+            Button {
+                let was = store.isFavorite(song)
+                store.toggleFavorite(song)
+                player.showToast(was ? "已取消收藏" : "已收藏")
+            } label: {
+                Image(systemName: store.isFavorite(song) ? "heart.fill" : "heart")
+                    .font(.system(size: 21))
+                    .foregroundStyle(store.isFavorite(song) ? MP.pink : .white.opacity(0.85))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle())
+            .accessibilityLabel(store.isFavorite(song) ? "取消收藏" : "收藏")
+            AddToPlaylistControl(song: song)
+        }
+    }
+
+    private var qualityMenu: some View {
+        Menu {
+            ForEach(["128k", "320k", "flac"], id: \.self) { q in
+                Button {
+                    player.setQuality(q)
+                } label: {
+                    if player.quality == q {
+                        Label(q, systemImage: "checkmark")
+                    } else {
+                        Text(q)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "waveform")
+                Text(player.quality)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.85))
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 13).frame(minWidth: 44, minHeight: 44)
+            .background(Color.white.opacity(0.09))
+            .clipShape(Capsule())
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("音质，当前 \(player.quality)")
+    }
+
+    private var sleepMenu: some View {
+        Menu {
+            Button("关闭") { player.setSleepTimer(minutes: nil) }
+            ForEach([15, 30, 45, 60], id: \.self) { m in
+                Button("\(m) 分钟后停止") { player.setSleepTimer(minutes: m) }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: player.sleepEndsAt == nil
+                      ? "moon.zzz" : "moon.zzz.fill")
+                if player.sleepEndsAt != nil {
+                    Text(formatTime(player.sleepRemaining))
+                        .font(.caption.monospacedDigit())
+                }
+            }
+            .font(.system(size: 17))
+            .foregroundStyle(player.sleepEndsAt == nil
+                             ? .white.opacity(0.85) : MP.gold)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(player.sleepEndsAt == nil
+                            ? "睡眠定时"
+                            : "睡眠定时，剩余 \(formatTime(player.sleepRemaining))")
+    }
+
+    private var queueButton: some View {
+        Button { showQueue = true } label: {
+            Image(systemName: "list.bullet")
+                .font(.system(size: 19))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel("播放队列")
+    }
+
+    private var lyricsButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() }
+        } label: {
+            Image(systemName: showLyrics ? "opticaldisc" : "text.quote")
+                .font(.system(size: 19))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel(showLyrics ? "关闭歌词" : "查看歌词")
     }
 
     // MARK: - 进度 / 控制
@@ -746,20 +951,20 @@ struct PlayerView: View {
                         startPoint: .leading, endPoint: .trailing))
                         .frame(width: compact ? 62 : 74, height: compact ? 62 : 74)
                         .shadow(color: MP.pink.opacity(0.55), radius: 20, y: 6)
-                    if player.isLoading {
+                    // 加载/缓冲转圈；失败显示重试图标，不冒充可直接播放（P0-2）
+                    if player.currentDisplayState == .loading {
                         ProgressView().tint(MP.onGradient).scaleEffect(1.2)
                     } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        Image(systemName: player.currentDisplayState.playButtonSymbol)
                             .font(.system(size: compact ? 25 : 30, weight: .bold))
                             .foregroundStyle(MP.onGradient)
-                            .offset(x: player.isPlaying ? 0 : 2)
+                            .offset(x: player.currentDisplayState == .paused ? 2 : 0)
                     }
                 }
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
-            .accessibilityLabel(player.isLoading ? "加载中"
-                                : (player.isPlaying ? "暂停" : "播放"))
+            .accessibilityLabel(player.currentDisplayState.playButtonLabel)
             Spacer()
             Button { player.next() } label: {
                 Image(systemName: "forward.fill").font(.system(size: 32)).foregroundStyle(.white)

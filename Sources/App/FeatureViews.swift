@@ -118,14 +118,27 @@ struct QueueView: View {
         Button { player.jumpToQueueItem(at: i) } label: {
             HStack(spacing: 12) {
                 if i == player.index {
-                    if player.isLoading {
-                        ProgressView().tint(MP.pink).frame(width: 32)
-                    } else {
-                        Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(player.isPlaying ? MP.pink : MP.gold)
-                            .frame(width: 32)
+                    // 图标只作视觉提示，状态词由副标题朗读一次（P0-2）
+                    Group {
+                        switch player.currentDisplayState {
+                        case .loading:
+                            ProgressView().tint(MP.pink)
+                        case .unavailable:
+                            Image(systemName: "exclamationmark")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(MP.pink)
+                        case .playing:
+                            Image(systemName: "waveform")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(MP.pink)
+                        case .paused:
+                            Image(systemName: "pause.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(MP.gold)
+                        }
                     }
+                    .frame(width: 32)
+                    .accessibilityHidden(true)
                 } else {
                     Text("\(i + 1)")
                         .font(.caption.monospacedDigit())
@@ -136,18 +149,16 @@ struct QueueView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(song.title)
                         .font(.body.weight(i == player.index ? .semibold : .regular))
-                        .foregroundStyle(i == player.index && player.isPlaying
+                        .foregroundStyle(i == player.index
+                                         && player.currentDisplayState == .playing
                                          ? MP.pink : MP.textPrimary)
                         .lineLimit(2).truncationMode(.tail)
+                    // 统一状态：失败=暂无音源、缓冲=加载中，不误报已暂停（P0-2）
                     Text(i == player.index
-                         ? (player.isLoading ? "加载中 · \(song.artist)"
-                            : (player.isPlaying ? "正在播放 · \(song.artist)"
-                               : "已暂停 · \(song.artist)"))
+                         ? "\(player.currentDisplayState.label) · \(song.artist)"
                          : song.artist)
                         .font(.caption)
-                        .foregroundStyle(i == player.index && !player.isPlaying
-                                         && !player.isLoading
-                                         ? MP.gold : MP.textSecondary)
+                        .foregroundStyle(queueSubtitleColor(isCurrent: i == player.index))
                         .lineLimit(2).truncationMode(.tail)
                 }
                 Spacer()
@@ -161,6 +172,15 @@ struct QueueView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleStyle())
+    }
+
+    private func queueSubtitleColor(isCurrent: Bool) -> Color {
+        guard isCurrent else { return MP.textSecondary }
+        switch player.currentDisplayState {
+        case .unavailable: return MP.pink
+        case .paused: return MP.gold
+        case .loading, .playing: return MP.textSecondary
+        }
     }
 }
 
