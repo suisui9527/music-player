@@ -126,9 +126,10 @@ final class Player: ObservableObject {
         Task { await loadCurrent() }
     }
 
-    func previous() {
+    /// force=true 时跳过“播过 3 秒先回开头”（下滑切歌手势用，明确要上一曲）
+    func previous(force: Bool = false) {
         guard !queue.isEmpty else { return }
-        if currentTime > 3 {
+        if !force, currentTime > 3 {
             seek(to: 0); return
         }
         index = (index - 1 + queue.count) % queue.count

@@ -176,6 +176,12 @@ struct HomeView: View {
                     header
                     searchBar
                     shortcuts
+                    if recommended.count >= 3 {
+                        section(title: "为你推荐", icon: "sparkles",
+                                subtitle: "按你常听的歌手和收藏排的",
+                                songs: recommended,
+                                playList: recommended)
+                    }
                     if !store.history.isEmpty {
                         section(title: "最近播放", icon: "clock.arrow.circlepath",
                                 songs: Array(store.history.prefix(8)),
@@ -199,6 +205,63 @@ struct HomeView: View {
             .background(MP.bg.ignoresSafeArea())
             .navigationBarHidden(true)
         }
+    }
+
+    // MARK: - 首页智能排（Spotify 式：本地数据打分，不联网、不编造）
+
+    /// 为你推荐：候选池 = 历史 + 收藏（去重），按可解释的分数排序：
+    ///   分数 = 最近度（历史越靠前越高，权重 0.45）
+    ///        + 收藏加成（收藏过 +0.35）
+    ///        + 歌手亲和（该歌手在历史/收藏里出现越多越高，权重 0.4，收藏计双倍）
+    /// 历史本身已去重只留最近顺序、没有播放次数，所以用“歌手出现频次”
+    /// 近似常听程度。同分时按最近度、再按歌名，保证每次打开顺序稳定。
+    private var recommended: [Song] {
+        let history = store.history
+        let favoriteKeys = Set(store.favorites.map { $0.uniqueKey })
+        guard !history.isEmpty || !favoriteKeys.isEmpty else { return [] }
+
+        var artistWeight: [String: Double] = [:]
+        for song in history {
+            for artist in artistNames(song.artist) { artistWeight[artist, default: 0] += 1 }
+        }
+        for song in store.favorites {
+            for artist in artistNames(song.artist) { artistWeight[artist, default: 0] += 2 }
+        }
+        let maxArtistWeight = max(artistWeight.values.max() ?? 1, 1)
+
+        var pool: [String: Song] = [:]
+        for song in history + store.favorites { pool[song.uniqueKey] = song }
+        let recencyIndex = Dictionary(
+            history.enumerated().map { ($0.element.uniqueKey, $0.offset) },
+            uniquingKeysWith: { first, _ in first })
+
+        func score(_ song: Song) -> Double {
+            var value = 0.0
+            if let idx = recencyIndex[song.uniqueKey], !history.isEmpty {
+                value += 0.45 * (1 - Double(idx) / Double(max(history.count, 1)))
+            }
+            if favoriteKeys.contains(song.uniqueKey) { value += 0.35 }
+            let affinity = artistNames(song.artist)
+                .map { artistWeight[$0] ?? 0 }.max() ?? 0
+            value += 0.4 * (affinity / maxArtistWeight)
+            return value
+        }
+
+        return Array(pool.values.sorted { a, b in
+            let sa = score(a), sb = score(b)
+            if abs(sa - sb) > 0.0001 { return sa > sb }
+            let ra = recencyIndex[a.uniqueKey] ?? Int.max
+            let rb = recencyIndex[b.uniqueKey] ?? Int.max
+            if ra != rb { return ra < rb }
+            return a.title < b.title
+        }.prefix(8))
+    }
+
+    /// 歌手字段可能是“甲、乙”合唱，拆开分别计亲和
+    private func artistNames(_ artist: String) -> [String] {
+        artist.components(separatedBy: CharacterSet(charactersIn: "、/,&"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     private var greeting: String {
@@ -290,11 +353,16 @@ struct HomeView: View {
         .buttonStyle(.plain)
     }
 
-    private func section(title: String, icon: String, songs: [Song], playList: [Song]) -> some View {
+    private func section(title: String, icon: String, subtitle: String? = nil,
+                         songs: [Song], playList: [Song]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: icon).foregroundStyle(MP.pink)
                 Text(title).font(.title3.weight(.bold))
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
                 Spacer()
                 Button("全部") { goLibrary() }
                     .font(.caption).foregroundStyle(.secondary)

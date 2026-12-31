@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct PlayerView: View {
     @EnvironmentObject var player: Player
@@ -8,11 +9,23 @@ struct PlayerView: View {
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
     @State private var showLyrics = MockSeed.opensLyrics
+    /// 封面提取色（nil 时回退哈希配色）；切歌时旧色保留到新色就绪再平滑过渡
+    @State private var extractedPalette: [Color]?
+    /// 上下滑/左右滑切歌的视觉反馈位移
+    @State private var swipeOffset: CGSize = .zero
+    @State private var swipeOpacity: Double = 1
 
     private var theme: LyricTheme { LyricTheme(rawValue: themeRaw) ?? .vivid }
 
-    /// 按歌曲生成一组配色（封面模糊背景 + 光晕）
+    /// 当前配色：优先封面真取色，无封面/取色失败回退按歌曲哈希的固定配色
     private var palette: [Color] {
+        if let extractedPalette, extractedPalette.count >= 2 {
+            return extractedPalette
+        }
+        return hashPalette
+    }
+
+    private var hashPalette: [Color] {
         let palettes: [[Color]] = [
             [MP.pink, MP.gold, MP.violet],
             [.blue, .cyan, .indigo],
@@ -40,6 +53,15 @@ struct PlayerView: View {
             .frame(width: w, height: h)
         }
         .preferredColorScheme(.dark)
+        .task(id: player.current?.cover ?? "") {
+            // 封面真取色：后台提取，就绪后 0.45s 平滑过渡；无封面回退哈希配色
+            let cover = player.current?.cover
+            let extracted = await CoverPaletteExtractor.palette(forCover: cover)
+            if Task.isCancelled { return }
+            withAnimation(.easeInOut(duration: 0.45)) {
+                extractedPalette = extracted
+            }
+        }
     }
 
     /// 竖屏：唱片直径随屏宽/屏高缩放，小屏（SE 667pt）也保证控制区完整可见
@@ -51,17 +73,22 @@ struct PlayerView: View {
         return VStack(spacing: 0) {
             header
             Spacer(minLength: compact ? 4 : 10)
-            if showLyrics {
-                lyricsArea(width: w)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = false } }
-            } else {
-                discArea(diameter: disc)
-                    .contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = true } }
-                currentLyricPreview
+            Group {
+                if showLyrics {
+                    lyricsArea(width: w)
+                } else {
+                    VStack(spacing: 0) {
+                        discArea(diameter: disc)
+                        currentLyricPreview
+                    }
+                }
             }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
+            .offset(swipeOffset)
+            .opacity(swipeOpacity)
+            .gesture(swipeGesture)
             Spacer(minLength: compact ? 4 : 10)
             actionRow
             progress
@@ -84,6 +111,9 @@ struct PlayerView: View {
             discArea(diameter: disc, expand: false)
                 .contentShape(Rectangle())
                 .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
+                .offset(swipeOffset)
+                .opacity(swipeOpacity)
+                .gesture(swipeGesture)
             VStack(spacing: 0) {
                 header
                 Spacer(minLength: 4)
@@ -92,8 +122,14 @@ struct PlayerView: View {
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = false } }
+                        .offset(swipeOffset)
+                        .opacity(swipeOpacity)
+                        .gesture(swipeGesture)
                 } else {
                     currentLyricPreview
+                        .offset(swipeOffset)
+                        .opacity(swipeOpacity)
+                        .gesture(swipeGesture)
                     Spacer(minLength: 4)
                 }
                 actionRow
@@ -109,6 +145,51 @@ struct PlayerView: View {
         .padding(.horizontal, 32)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - 上下滑切歌（汽水式：上滑下一曲，下滑上一曲，左右滑同理）
+
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onChanged { value in
+                let t = value.translation
+                // 只跟随主导方向，位移阻尼 0.45 并封顶，避免画面被拖飞
+                if abs(t.height) >= abs(t.width) {
+                    swipeOffset = CGSize(width: 0,
+                                         height: max(-90, min(90, t.height * 0.45)))
+                } else {
+                    swipeOffset = CGSize(width: max(-90, min(90, t.width * 0.45)),
+                                         height: 0)
+                }
+            }
+            .onEnded { value in
+                let t = value.translation
+                let vertical = abs(t.height) >= abs(t.width)
+                let amount = vertical ? t.height : t.width
+                guard abs(amount) >= 60 else {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        swipeOffset = .zero
+                    }
+                    return
+                }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                if amount < 0 {
+                    player.next()
+                } else {
+                    player.previous(force: true)
+                }
+                // 旧画面顺势滑出淡掉，新歌画面淡入回位
+                withAnimation(.easeOut(duration: 0.18)) {
+                    swipeOffset = vertical
+                        ? CGSize(width: 0, height: amount < 0 ? -110 : 110)
+                        : CGSize(width: amount < 0 ? -110 : 110, height: 0)
+                    swipeOpacity = 0.2
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    swipeOffset = .zero
+                    withAnimation(.easeInOut(duration: 0.3)) { swipeOpacity = 1 }
+                }
+            }
     }
 
     // MARK: - 背景：封面模糊 + 光晕
@@ -196,7 +277,7 @@ struct PlayerView: View {
                                      center: .center, startRadius: 2, endRadius: 16))
                 .frame(width: 22, height: 22)
                 .shadow(color: .black.opacity(0.5), radius: 5)
-            Circle().fill(MP.pink).frame(width: 9, height: 9)
+            Circle().fill(palette[0]).frame(width: 9, height: 9)
                 .offset(y: 124)
         }
         .scaleEffect(scale, anchor: .top)
@@ -221,29 +302,74 @@ struct PlayerView: View {
         .animation(.easeInOut(duration: 0.3), value: idx)
     }
 
-    /// 唱片下当前行预览，跟随主题（高度固定 26，切换不跳版）
+    /// 唱片下当前行预览，跟随主题并带逐字填充（高度固定 26，切换不跳版）
     @ViewBuilder
     private func previewLine(_ text: String) -> some View {
+        karaokeText(progress: lineProgress) { bright in
+            previewText(text, bright: bright)
+        }
+    }
+
+    @ViewBuilder
+    private func previewText(_ text: String, bright: Bool) -> some View {
         switch theme {
         case .vivid:
             Text(text)
                 .font(.system(size: 19, weight: .heavy))
-                .foregroundStyle(LinearGradient(
-                    colors: [.white, Color(red: 0.99, green: 0.9, blue: 0.54)],
-                    startPoint: .leading, endPoint: .trailing))
-                .shadow(color: palette[0].opacity(0.6), radius: 10)
+                .foregroundStyle(bright
+                    ? AnyShapeStyle(LinearGradient(
+                        colors: [.white, palette[0], palette[1]],
+                        startPoint: .leading, endPoint: .trailing))
+                    : AnyShapeStyle(Color.white.opacity(0.32)))
+                .shadow(color: bright ? palette[0].opacity(0.6) : .clear, radius: 10)
                 .lineLimit(1).minimumScaleFactor(0.7)
         case .classic:
             Text(text)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(.white.opacity(bright ? 0.95 : 0.35))
                 .lineLimit(1).minimumScaleFactor(0.7)
         case .minimal:
             Text(text)
                 .font(.system(size: 15, weight: .light))
                 .tracking(2)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(.white.opacity(bright ? 0.85 : 0.3))
                 .lineLimit(1).minimumScaleFactor(0.7)
+        }
+    }
+
+    // MARK: - 逐字歌词填充（模拟卡拉 OK：按行内进度从左到右点亮）
+
+    /// 当前行唱到的比例：(now - 本行时间) / (下一行时间 - 本行时间)，
+    /// 最后一行或时长未知按 4 秒估。时间观察器 0.25s 更新一次，
+    /// 填充宽度用 0.25s 线性动画衔接，视觉上连续滑动。
+    private var lineProgress: Double {
+        let idx = player.currentLyricIndex
+        guard idx >= 0, idx < player.lyrics.count else { return 0 }
+        let start = player.lyrics[idx].time
+        let end = idx + 1 < player.lyrics.count ? player.lyrics[idx + 1].time : start + 4
+        let span = max(end - start, 0.1)
+        return min(max((player.currentTime - start) / span, 0), 1)
+    }
+
+    /// 暗底字 + 亮字遮罩：亮字只露出左侧 progress 比例的宽度。
+    /// 两层同字同排版，遮罩按文本实际宽度裁切，多行/居中/左对齐都不错位。
+    @ViewBuilder
+    private func karaokeText<Content: View>(
+        progress: Double,
+        @ViewBuilder content: @escaping (Bool) -> Content
+    ) -> some View {
+        ZStack(alignment: theme == .classic ? .leading : .center) {
+            content(false)
+            content(true)
+                .mask(alignment: .leading) {
+                    GeometryReader { geo in
+                        Rectangle()
+                            .frame(width: max(0, geo.size.width * progress))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                                   alignment: .leading)
+                    }
+                }
+                .animation(.linear(duration: 0.25), value: progress)
         }
     }
 
@@ -282,7 +408,7 @@ struct PlayerView: View {
                         .foregroundStyle(.white.opacity(theme == .minimal ? 0.22 : 0.32))
                 }
                 if idx >= 0, idx < player.lyrics.count {
-                    currentLine(player.lyrics[idx].text, width: w)
+                    currentLine(player.lyrics[idx].text, width: w, progress: lineProgress)
                 } else {
                     Text(player.current?.title ?? "")
                         .font(.system(size: max(24, min(w * 0.085, 34)), weight: .bold))
@@ -307,31 +433,40 @@ struct PlayerView: View {
         }
     }
 
+    /// 当前歌词行：主题排版 + 逐字填充。无歌词时 progress=1，整行点亮作风格预览。
     @ViewBuilder
-    private func currentLine(_ text: String, width w: CGFloat) -> some View {
+    private func currentLine(_ text: String, width w: CGFloat, progress: Double = 1) -> some View {
+        karaokeText(progress: progress) { bright in
+            currentLineText(text, width: w, bright: bright)
+        }
+    }
+
+    @ViewBuilder
+    private func currentLineText(_ text: String, width w: CGFloat, bright: Bool) -> some View {
         switch theme {
         case .vivid:
             Text(text)
                 .font(.system(size: max(27, min(w * 0.098, 42)), weight: .heavy))
                 .minimumScaleFactor(0.65)
-                .foregroundStyle(LinearGradient(
-                    colors: [.white, Color(red: 0.98, green: 0.81, blue: 0.9),
-                             Color(red: 0.99, green: 0.9, blue: 0.54)],
-                    startPoint: .leading, endPoint: .trailing))
-                .shadow(color: palette[0].opacity(0.65), radius: 18)
+                .foregroundStyle(bright
+                    ? AnyShapeStyle(LinearGradient(
+                        colors: [.white, palette[0], palette[1]],
+                        startPoint: .leading, endPoint: .trailing))
+                    : AnyShapeStyle(Color.white.opacity(0.3)))
+                .shadow(color: bright ? palette[0].opacity(0.65) : .clear, radius: 18)
                 .multilineTextAlignment(.center)
                 .lineSpacing(6)
         case .classic:
             Text(text)
                 .font(.system(size: max(22, min(w * 0.075, 32)), weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.white.opacity(bright ? 1 : 0.35))
                 .minimumScaleFactor(0.65)
                 .lineSpacing(5)
         case .minimal:
             Text(text)
                 .font(.system(size: max(18, min(w * 0.055, 24)), weight: .light))
                 .tracking(3)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(bright ? 0.9 : 0.3))
                 .minimumScaleFactor(0.65)
                 .lineSpacing(8)
         }
@@ -400,7 +535,7 @@ struct PlayerView: View {
                     scrubbing = editing
                     if !editing { player.seek(to: scrubValue) }
                 })
-            .tint(MP.pink)
+            .tint(palette[0])
             HStack {
                 Text(formatTime(scrubbing ? scrubValue : player.currentTime))
                 Spacer()
@@ -417,7 +552,7 @@ struct PlayerView: View {
             Button { player.shuffle.toggle() } label: {
                 Image(systemName: "shuffle")
                     .font(.system(size: 19))
-                    .foregroundStyle(player.shuffle ? MP.pink : .white.opacity(0.65))
+                    .foregroundStyle(player.shuffle ? palette[0] : .white.opacity(0.65))
             }
             .buttonStyle(.plain)
             Spacer()
@@ -428,9 +563,12 @@ struct PlayerView: View {
             Spacer()
             Button { player.toggle() } label: {
                 ZStack {
-                    Circle().fill(MP.gradient)
+                    Circle().fill(LinearGradient(
+                        colors: [palette[0], palette[1]],
+                        startPoint: .leading, endPoint: .trailing))
                         .frame(width: compact ? 62 : 74, height: compact ? 62 : 74)
-                        .shadow(color: MP.pink.opacity(0.55), radius: 20, y: 6)
+                        .shadow(color: palette[0].opacity(0.55), radius: 20, y: 6)
+                        .animation(.easeInOut(duration: 0.45), value: palette[0])
                     Image(systemName: player.visualPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: compact ? 25 : 30, weight: .bold))
                         .foregroundStyle(.white)
@@ -447,7 +585,7 @@ struct PlayerView: View {
             Button { player.repeatOne.toggle() } label: {
                 Image(systemName: player.repeatOne ? "repeat.1" : "repeat")
                     .font(.system(size: 19))
-                    .foregroundStyle(player.repeatOne ? MP.pink : .white.opacity(0.65))
+                    .foregroundStyle(player.repeatOne ? palette[0] : .white.opacity(0.65))
             }
             .buttonStyle(.plain)
         }
