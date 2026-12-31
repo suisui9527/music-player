@@ -57,6 +57,16 @@ struct PlayerView: View {
                     swipeHint
                         .transition(.opacity)
                 }
+                // toast 必须在 sheet 内也可见（根视图的被 sheet 挡住）
+                if let toast = player.toast {
+                    VStack {
+                        Spacer()
+                        ToastView(text: toast)
+                            .padding(.horizontal, 24).padding(.bottom, 28)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .allowsHitTesting(false)
+                }
             }
             .frame(width: w, height: h)
         }
@@ -278,7 +288,7 @@ struct PlayerView: View {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down")
                     .font(.headline.weight(.semibold)).foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                     .background(Color.white.opacity(0.08))
                     .clipShape(Circle())
             }
@@ -295,7 +305,7 @@ struct PlayerView: View {
             }
             .frame(height: 40)
             Spacer()
-            Color.clear.frame(width: 36, height: 36)
+            Color.clear.frame(width: 44, height: 44)
         }
     }
 
@@ -526,10 +536,15 @@ struct PlayerView: View {
     private var actionRow: some View {
         HStack(spacing: 18) {
             if let song = player.current {
-                Button { store.toggleFavorite(song) } label: {
+                Button {
+                    let was = store.isFavorite(song)
+                    store.toggleFavorite(song)
+                    player.showToast(was ? "已取消收藏" : "已收藏")
+                } label: {
                     Image(systemName: store.isFavorite(song) ? "heart.fill" : "heart")
                         .font(.system(size: 21))
                         .foregroundStyle(store.isFavorite(song) ? MP.pink : .white.opacity(0.85))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 AddToPlaylistControl(song: song)
@@ -539,6 +554,7 @@ struct PlayerView: View {
                 ForEach(["128k", "320k", "flac"], id: \.self) { q in
                     Button {
                         player.quality = q
+                        player.showToast("音质已切到 \(q)，下一首生效")
                     } label: {
                         if player.quality == q {
                             Label(q, systemImage: "checkmark")
@@ -554,7 +570,7 @@ struct PlayerView: View {
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.85))
-                .padding(.horizontal, 11).padding(.vertical, 6)
+                .padding(.horizontal, 13).frame(minHeight: 44)
                 .background(Color.white.opacity(0.09))
                 .clipShape(Capsule())
             }
@@ -564,11 +580,12 @@ struct PlayerView: View {
                 Image(systemName: showLyrics ? "opticaldisc" : "text.quote")
                     .font(.system(size: 19))
                     .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        .frame(height: 34)
-        .padding(.bottom, 8)
+        .frame(height: 44)
+        .padding(.bottom, 4)
     }
 
     // MARK: - 进度 / 控制
@@ -598,15 +615,20 @@ struct PlayerView: View {
 
     private func controls(compact: Bool) -> some View {
         HStack {
-            Button { player.shuffle.toggle() } label: {
+            Button {
+                player.shuffle.toggle()
+                player.showToast(player.shuffle ? "随机播放开" : "随机播放关")
+            } label: {
                 Image(systemName: "shuffle")
                     .font(.system(size: 19))
                     .foregroundStyle(player.shuffle ? palette[0] : .white.opacity(0.65))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Spacer()
             Button { player.previous() } label: {
                 Image(systemName: "backward.fill").font(.system(size: 32)).foregroundStyle(.white)
+                    .frame(width: 52, height: 52).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Spacer()
@@ -628,13 +650,18 @@ struct PlayerView: View {
             Spacer()
             Button { player.next() } label: {
                 Image(systemName: "forward.fill").font(.system(size: 32)).foregroundStyle(.white)
+                    .frame(width: 52, height: 52).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Spacer()
-            Button { player.repeatOne.toggle() } label: {
+            Button {
+                player.repeatOne.toggle()
+                player.showToast(player.repeatOne ? "单曲循环开" : "单曲循环关")
+            } label: {
                 Image(systemName: player.repeatOne ? "repeat.1" : "repeat")
                     .font(.system(size: 19))
                     .foregroundStyle(player.repeatOne ? palette[0] : .white.opacity(0.65))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }

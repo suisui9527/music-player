@@ -57,6 +57,7 @@ struct AddToPlaylistControl: View {
             Image(systemName: "text.badge.plus")
                 .font(.system(size: 19))
                 .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .alert("新建歌单", isPresented: $showNew) {
             TextField("歌单名", text: $newName)
@@ -122,6 +123,7 @@ struct PlaylistDetailView: View {
                         } label: {
                             Image(systemName: "ellipsis.circle")
                                 .font(.system(size: 22)).foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                     }
                     HStack(spacing: 12) {
@@ -165,6 +167,7 @@ struct PlaylistDetailView: View {
                         for i in offsets {
                             store.removeSong(playlist.songs[i], from: playlist)
                         }
+                        player.showToast("已从歌单移除")
                     }
                 }
             } header: {

@@ -179,13 +179,46 @@ struct SongRow: View {
                 TagPill(text: shortTag)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            Button { store.toggleFavorite(song) } label: {
+            Button {
+                let was = store.isFavorite(song)
+                store.toggleFavorite(song)
+                player.showToast(was ? "已取消收藏" : "已收藏")
+            } label: {
                 Image(systemName: store.isFavorite(song) ? "heart.fill" : "heart")
                     .font(.system(size: 16))
                     .foregroundStyle(store.isFavorite(song) ? MP.pink : .secondary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(store.isFavorite(song) ? "取消收藏" : "收藏")
+            // 可见的「更多」入口：加入歌单不再只能靠长按发现
+            Menu {
+                Menu {
+                    ForEach(store.playlists) { playlist in
+                        Button {
+                            let added = store.addSong(song, to: playlist)
+                            player.showToast(added ? "已加入「\(playlist.name)」"
+                                                   : "「\(playlist.name)」里已经有这首了")
+                        } label: {
+                            Label(playlist.name, systemImage: "music.note.list")
+                        }
+                    }
+                    if !store.playlists.isEmpty { Divider() }
+                    Button { showNewPlaylist = true } label: {
+                        Label("新建歌单…", systemImage: "plus")
+                    }
+                } label: {
+                    Label("加入歌单", systemImage: "text.badge.plus")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("更多操作")
         }
         .padding(.vertical, 5)
         .contentShape(Rectangle())
@@ -445,6 +478,7 @@ struct HomeView: View {
                 Spacer()
                 Button("全部") { goLibrary() }
                     .font(.caption).foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             VStack(spacing: 2) {
                 ForEach(songs) { song in
@@ -581,6 +615,7 @@ struct SearchView: View {
                         searched = false
                     } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(width: 36, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -616,7 +651,7 @@ struct SearchView: View {
                         } label: {
                             Text(word)
                                 .font(.subheadline).foregroundStyle(.primary)
-                                .padding(.horizontal, 16).frame(height: 36)
+                                .padding(.horizontal, 16).frame(height: 44)
                                 .background(MP.card).clipShape(Capsule())
                                 .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
                         }
@@ -720,11 +755,23 @@ struct SourcesView: View {
     @State private var urlText = ""
     @State private var pendingScript: String?
     @State private var importError: String?
+    @State private var deleteTarget: SourcePlugin?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
+                    if store.plugins.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "puzzlepiece.extension")
+                                .font(.system(size: 34)).foregroundStyle(.secondary)
+                            Text("还没有音源").font(.headline)
+                            Text("导入一个你信任的 JS 音源，就能搜歌播放")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 18)
+                        .listRowBackground(MP.card)
+                    }
                     ForEach(store.plugins) { plugin in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 8) {
@@ -762,7 +809,8 @@ struct SourcesView: View {
                         .listRowBackground(MP.card)
                     }
                     .onDelete { offsets in
-                        for i in offsets { store.removePlugin(store.plugins[i]) }
+                        // 删除音源不可恢复，先确认，防左滑误删
+                        if let i = offsets.first { deleteTarget = store.plugins[i] }
                     }
                 } header: {
                     Text("已导入音源（点健康状态看诊断，左滑删除）")
@@ -825,6 +873,19 @@ struct SourcesView: View {
                     Text("\(meta.name) v\(meta.version)\n\(typeLine)将访问：\(domains.isEmpty ? "（代码里没写死域名）" : domains.joined(separator: "、"))\n只导入你信任来源的 JS。")
                 }
             }
+            .confirmationDialog("删除音源「\(deleteTarget?.name ?? "")」？",
+                                isPresented: Binding(
+                                    get: { deleteTarget != nil },
+                                    set: { if !$0 { deleteTarget = nil } }),
+                                titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    if let target = deleteTarget { store.removePlugin(target) }
+                    deleteTarget = nil
+                }
+                Button("取消", role: .cancel) { deleteTarget = nil }
+            } message: {
+                Text("删除后要重新导入才能用，收藏和歌单不受影响。")
+            }
             .alert("导入失败", isPresented: Binding(
                 get: { importError != nil },
                 set: { if !$0 { importError = nil } })
@@ -882,6 +943,7 @@ struct LibraryView: View {
     @State private var showImport = false
     @State private var renameTarget: Playlist?
     @State private var renameText = ""
+    @State private var deleteTarget: Playlist?
 
     var body: some View {
         NavigationStack {
@@ -937,6 +999,19 @@ struct LibraryView: View {
                 }
                 Button("取消", role: .cancel) { newPlaylistName = "" }
             }
+            .confirmationDialog("删除歌单「\(deleteTarget?.name ?? "")」？",
+                                isPresented: Binding(
+                                    get: { deleteTarget != nil },
+                                    set: { if !$0 { deleteTarget = nil } }),
+                                titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    if let target = deleteTarget { store.deletePlaylist(target) }
+                    deleteTarget = nil
+                }
+                Button("取消", role: .cancel) { deleteTarget = nil }
+            } message: {
+                Text("只删歌单，歌曲和收藏不受影响。")
+            }
             .alert("重命名歌单", isPresented: Binding(
                 get: { renameTarget != nil },
                 set: { if !$0 { renameTarget = nil } })
@@ -965,11 +1040,13 @@ struct LibraryView: View {
                 Button { showImport = true } label: {
                     Label("导入", systemImage: "square.and.arrow.down")
                         .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
+                        .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Button { showNewPlaylist = true } label: {
                     Label("新建", systemImage: "plus")
                         .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
+                        .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -1025,7 +1102,7 @@ struct LibraryView: View {
                         .listRowBackground(MP.card)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
-                                store.deletePlaylist(playlist)
+                                deleteTarget = playlist
                             } label: {
                                 Label("删除", systemImage: "trash")
                             }
@@ -1122,6 +1199,9 @@ struct MiniPlayer: View {
                     Button { player.toggle() } label: {
                         ZStack {
                             Circle().fill(MP.gradient).frame(width: 38, height: 38)
+                        }
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                        .overlay {
                             Image(systemName: player.visualPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundStyle(.white)
@@ -1132,7 +1212,7 @@ struct MiniPlayer: View {
                     Button { player.next() } label: {
                         Image(systemName: "forward.fill").font(.title3)
                             .foregroundStyle(.white)
-                            .frame(width: 36, height: 38)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

@@ -157,6 +157,7 @@ struct OnboardingCard: View {
                 } label: {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -168,14 +169,14 @@ struct OnboardingCard: View {
                     Button { showImporter = true } label: {
                         Label("导入文件", systemImage: "doc.badge.plus")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                            .padding(.horizontal, 14).frame(height: 40)
+                            .padding(.horizontal, 14).frame(height: 44)
                             .background(MP.gradient).clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     Button { showURLAlert = true } label: {
                         Label("粘贴链接", systemImage: "link.badge.plus")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                            .padding(.horizontal, 14).frame(height: 40)
+                            .padding(.horizontal, 14).frame(height: 44)
                             .background(Color.white.opacity(0.1)).clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -185,7 +186,7 @@ struct OnboardingCard: View {
                     } label: {
                         Text("体验演示")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(MP.pink)
-                            .padding(.horizontal, 14).frame(height: 40)
+                            .padding(.horizontal, 14).frame(height: 44)
                             .background(MP.pink.opacity(0.14)).clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
