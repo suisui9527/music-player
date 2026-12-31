@@ -16,7 +16,11 @@ final class Player: ObservableObject {
     @Published var quality: String = "320k"
     @Published var repeatOne = false
     @Published var shuffle = false
-    @Published var errorMessage: String?
+    /// 本次运行内确认无可用音源的歌曲（uniqueKey），列表里灰显+“暂无音源”标签
+    @Published var failedKeys: Set<String> = []
+    /// 非阻塞提示（自动跳过/切换平台），2.5 秒自动消失，不再弹阻塞 alert
+    @Published var toast: String?
+    private var toastTask: Task<Void, Never>?
     /// CI 截图 mock 模式：冻结进度/歌词位置，时间观察器不打扰画面
     var mockFrozen = false
 
@@ -64,12 +68,25 @@ final class Player: ObservableObject {
 
     private var loadGeneration = 0
 
-    private func loadCurrent() async {
-        guard let song = current, let store,
+    func showToast(_ text: String) {
+        toast = text
+        toastTask?.cancel()
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if !Task.isCancelled { toast = nil }
+        }
+    }
+
+    /// fallbackTried：本首已试过跨平台兜底，避免循环；
+    /// consecutiveSkips：连续自动跳过计数，上限 3 首防无限跳
+    private func loadCurrent(fallbackTried: Bool = false,
+                             consecutiveSkips: Int = 0) async {
+        guard let song = current else { isLoading = false; return }
+        guard let store,
               let plugin = store.plugins.first(where: { $0.id == song.sourceId }),
               let runtime = store.runtime(for: plugin) else {
-            errorMessage = "音源不存在或已被删除"
-            isLoading = false
+            await handleFailure(song: song, fallbackTried: true,
+                                consecutiveSkips: consecutiveSkips)
             return
         }
         loadGeneration += 1
@@ -81,30 +98,129 @@ final class Player: ObservableObject {
         lyrics = []
         do {
             let (urlString, headers) = try await runtime.playURL(song: song, quality: quality)
-            guard let url = URL(string: urlString) else {
-                throw SourceError.script("播放地址无效")
-            }
-            let asset = AVURLAsset(url: url, options: [
-                "AVURLAssetHTTPHeaderFieldsKey": headers
-            ])
             guard generation == loadGeneration else { return }
-            avPlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-            avPlayer.play()
-            isPlaying = true
-            isLoading = false
-            currentTime = 0
-            duration = song.duration ?? 0
-            store.addHistory(song)
-            updateNowPlaying(song: song)
+            try startPlayback(song: song, urlString: urlString, headers: headers,
+                              store: store, runtime: runtime, generation: generation)
+            failedKeys.remove(song.uniqueKey)
+        } catch {
+            guard generation == loadGeneration else { return }
+            if !fallbackTried,
+               await crossPlatformFallback(song: song, plugin: plugin, runtime: runtime,
+                                           store: store, generation: generation) {
+                return
+            }
+            guard generation == loadGeneration else { return }
+            await handleFailure(song: song, fallbackTried: fallbackTried,
+                                consecutiveSkips: consecutiveSkips)
+        }
+    }
+
+    private func startPlayback(song: Song, urlString: String, headers: [String: String],
+                               store: SourceStore, runtime: SourceRuntime,
+                               generation: Int) throws {
+        guard let url = URL(string: urlString) else {
+            throw SourceError.script("播放地址无效")
+        }
+        let asset = AVURLAsset(url: url, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": headers
+        ])
+        avPlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        avPlayer.play()
+        isPlaying = true
+        isLoading = false
+        currentTime = 0
+        duration = song.duration ?? 0
+        store.addHistory(song)
+        updateNowPlaying(song: song)
+        Task { @MainActor in
             if let lrc = await runtime.lyric(song: song), generation == loadGeneration {
                 lyrics = LRCParser.parse(lrc)
             }
-        } catch {
-            guard generation == loadGeneration else { return }
-            errorMessage = "\(song.title)：\(error.localizedDescription)"
-            isPlaying = false
-            isLoading = false
         }
+    }
+
+    /// 跨平台兜底：wy 失败去 kw 搜同名同歌手（反之亦然），
+    /// 用同一个 LX 音源取链。成功则替换队列当前项的元数据/封面并播放。
+    private func crossPlatformFallback(song: Song, plugin: SourcePlugin,
+                                       runtime: SourceRuntime, store: SourceStore,
+                                       generation: Int) async -> Bool {
+        guard plugin.isLX, let platform = song.platform,
+              platform == "wy" || platform == "kw" else { return false }
+        let other = platform == "wy" ? "kw" : "wy"
+        let declared = runtime.lxSourceCodes
+        if !declared.isEmpty, !declared.contains(other) { return false }
+        guard let results = try? await PlatformSearch.search(
+            platform: other, keyword: "\(song.title) \(song.artist)", plugin: plugin),
+            generation == loadGeneration,
+            let match = Self.bestMatch(for: song, in: results) else { return false }
+        do {
+            let (urlString, headers) = try await runtime.playURL(song: match, quality: quality)
+            guard generation == loadGeneration, queue.indices.contains(index) else { return true }
+            failedKeys.insert(song.uniqueKey)
+            queue[index] = match
+            duration = match.duration ?? 0
+            try startPlayback(song: match, urlString: urlString, headers: headers,
+                              store: store, runtime: runtime, generation: generation)
+            showToast("已切换到\(PlatformSearch.platformName(other))继续播放")
+            return true
+        } catch {
+            failedKeys.insert(match.uniqueKey)
+            return false
+        }
+    }
+
+    /// 标题归一化后相等/包含 + 歌手重叠才算同一首，时长接近加分
+    static func bestMatch(for song: Song, in results: [Song]) -> Song? {
+        func norm(_ t: String) -> String {
+            t.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let title = norm(song.title)
+        let artists = song.artist
+            .components(separatedBy: CharacterSet(charactersIn: "、,/&· "))
+            .map(norm).filter { !$0.isEmpty }
+        var best: (song: Song, score: Int)?
+        for r in results where (r.duration ?? 60) >= 60 {
+            let rt = norm(r.title)
+            var score = 0
+            if rt == title { score += 100 }
+            else if rt.contains(title) || title.contains(rt) { score += 60 }
+            else { continue }
+            let ra = norm(r.artist)
+            if artists.contains(where: { ra.contains($0) || $0.contains(ra) }) {
+                score += 40
+            } else { continue }
+            if let d = song.duration, let rd = r.duration {
+                score -= min(30, Int(abs(d - rd)))
+            }
+            if best == nil || score > best!.score { best = (r, score) }
+        }
+        return best?.song
+    }
+
+    /// 兜底也失败：标记暂无音源，自动跳下一首（最多连跳 3 首），只弹 toast
+    private func handleFailure(song: Song, fallbackTried: Bool,
+                               consecutiveSkips: Int) async {
+        failedKeys.insert(song.uniqueKey)
+        isPlaying = false
+        if queue.count > 1, consecutiveSkips < 3 {
+            showToast("《\(song.title)》暂无可用音源，已为你跳过")
+            index = nextIndex()
+            await loadCurrent(consecutiveSkips: consecutiveSkips + 1)
+        } else {
+            isLoading = false
+            showToast(consecutiveSkips >= 3
+                ? "连续多首暂无可用音源，已停止"
+                : "《\(song.title)》暂无可用音源")
+        }
+    }
+
+    private func nextIndex() -> Int {
+        if shuffle, queue.count > 1 {
+            var n = index
+            while n == index { n = Int.random(in: 0..<queue.count) }
+            return n
+        }
+        return (index + 1) % queue.count
     }
 
     func toggle() {
@@ -116,13 +232,7 @@ final class Player: ObservableObject {
 
     func next() {
         guard !queue.isEmpty else { return }
-        if shuffle, queue.count > 1 {
-            var n = index
-            while n == index { n = Int.random(in: 0..<queue.count) }
-            index = n
-        } else {
-            index = (index + 1) % queue.count
-        }
+        index = nextIndex()
         Task { await loadCurrent() }
     }
 

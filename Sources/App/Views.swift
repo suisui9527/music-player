@@ -88,14 +88,15 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showPlayer) { PlayerView().presentationDetents([.large]) }
-        .alert("播放出错", isPresented: Binding(
-            get: { player.errorMessage != nil },
-            set: { if !$0 { player.errorMessage = nil } })
-        ) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(player.errorMessage ?? "")
+        .overlay(alignment: .bottom) {
+            if let toast = player.toast {
+                ToastView(text: toast)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, player.current != nil ? 150 : 90)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: player.toast)
         .preferredColorScheme(.dark)
         .onAppear {
             // CI mock 模式直接打开播放页（初始 true 在部分 iOS 版本不弹 sheet，故异步置位）
@@ -103,6 +104,22 @@ struct ContentView: View {
                 DispatchQueue.main.async { showPlayer = true }
             }
         }
+    }
+}
+
+/// 非阻塞提示胶囊（播放失败自动跳过等），毛玻璃底，2.5 秒自动消失
+struct ToastView: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .padding(.horizontal, 18).padding(.vertical, 11)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
     }
 }
 
@@ -114,6 +131,14 @@ struct SongRow: View {
     let song: Song
 
     private var isCurrent: Bool { player.current?.uniqueKey == song.uniqueKey }
+    private var isFailed: Bool { player.failedKeys.contains(song.uniqueKey) }
+    /// 行内只显示平台名（网易云/酷我），完整音源名在播放页；自有音源显示其名
+    private var shortTag: String {
+        if let platform = song.platform {
+            return PlatformSearch.platformName(platform)
+        }
+        return song.sourceName
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -131,15 +156,23 @@ struct SongRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(song.title)
                     .font(.body.weight(isCurrent ? .semibold : .regular))
-                    .foregroundStyle(isCurrent ? MP.pink : .primary)
+                    .foregroundStyle(isFailed ? Color.secondary
+                                     : (isCurrent ? MP.pink : .primary))
                     .lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.85)
                 Text(subtitle)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .truncationMode(.tail).minimumScaleFactor(0.85)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            TagPill(text: song.sourceName)
-                .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
+            if isFailed {
+                TagPill(text: "暂无音源")
+                    .fixedSize(horizontal: true, vertical: false)
+                    .opacity(0.65)
+            } else {
+                TagPill(text: shortTag)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
             Button { store.toggleFavorite(song) } label: {
                 Image(systemName: store.isFavorite(song) ? "heart.fill" : "heart")
                     .font(.system(size: 16))
