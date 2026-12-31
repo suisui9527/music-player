@@ -131,15 +131,15 @@ struct PlaylistDetailView: View {
                     HStack(spacing: 12) {
                         Button { playAll(playlist, shuffle: false) } label: {
                             Label("播放全部", systemImage: "play.fill")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                                .frame(maxWidth: .infinity).frame(minHeight: 44)
                                 .background(MP.gradient).clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         Button { playAll(playlist, shuffle: true) } label: {
                             Label("随机播放", systemImage: "shuffle")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                                .frame(maxWidth: .infinity).frame(minHeight: 44)
                                 .background(MP.card).clipShape(Capsule())
                                 .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
                         }
@@ -225,8 +225,8 @@ struct ImportPlaylistView: View {
                             if loading { ProgressView().tint(.white) }
                             Text(loading ? "解析中…" : "解析歌单")
                         }
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity).frame(height: 46)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                        .frame(maxWidth: .infinity).frame(minHeight: 46)
                         .background(MP.gradient).clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -286,8 +286,8 @@ struct ImportPlaylistView: View {
                 dismiss()
             } label: {
                 Text("确认导入")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity).frame(height: 46)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                    .frame(maxWidth: .infinity).frame(minHeight: 46)
                     .background(MP.gradient).clipShape(Capsule())
             }
             .buttonStyle(.plain)

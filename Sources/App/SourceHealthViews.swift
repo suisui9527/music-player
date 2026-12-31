@@ -145,7 +145,7 @@ struct OnboardingCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles").foregroundStyle(MP.pink)
-                Text("先导入一个音源，就能听歌了").font(.headline)
+                Text("带上你自己的音乐").font(.headline)
                 Spacer()
                 Button {
                     withAnimation { expanded.toggle() }
@@ -158,20 +158,20 @@ struct OnboardingCard: View {
             }
             if expanded {
                 stepRow(1, "导入音源 JS", "从文件选，或粘贴音源链接下载")
-                stepRow(2, "确认授权域名", "导入时你确认才放行")
+                stepRow(2, "确认授权", "只放行你确认的域名个数范围")
                 stepRow(3, "搜歌播放", "回搜索页输入歌名，点任意一首开始听")
                 HStack(spacing: 10) {
                     Button { actions.importFile() } label: {
                         Label("导入文件", systemImage: "doc.badge.plus")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                            .padding(.horizontal, 14).frame(height: 44)
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                            .padding(.horizontal, 14).frame(minHeight: 44)
                             .background(MP.gradient).clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     Button { actions.importURL() } label: {
                         Label("粘贴链接", systemImage: "link.badge.plus")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                            .padding(.horizontal, 14).frame(height: 44)
+                            .padding(.horizontal, 14).frame(minHeight: 44)
                             .background(Color.white.opacity(0.1)).clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -182,7 +182,7 @@ struct OnboardingCard: View {
                 } label: {
                     Text("没音源？先体验演示（30 秒试听）")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(MP.pink)
-                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .frame(maxWidth: .infinity).frame(minHeight: 44)
                         .background(MP.pink.opacity(0.14)).clipShape(Capsule())
                 }
                 .buttonStyle(.plain)

@@ -4,20 +4,68 @@ import UniformTypeIdentifiers
 // MARK: - 设计系统（深色高级 + 粉金渐变，与玻璃音符图标一致）
 
 enum MP {
-    /// iPad 上内容最大宽度，居中显示，避免拉满全屏
     static let contentMaxWidth: CGFloat = 760
-    static let bg = Color(red: 0.039, green: 0.039, blue: 0.047)          // #0a0a0c
-    static let card = Color.white.opacity(0.055)
+    // Unified tokens (match Android): canvas/card/overlay, solid text, pink+gold only
+    static let bg = Color(red: 0.063, green: 0.063, blue: 0.078)          // #101014
+    static let card = Color(red: 0.110, green: 0.110, blue: 0.137)        // #1C1C23
+    static let overlay = Color(red: 0.161, green: 0.161, blue: 0.196)     // #292932
+    static let textPrimary = Color(red: 0.969, green: 0.957, blue: 0.961) // #F7F4F5
+    static let textSecondary = Color(red: 0.737, green: 0.725, blue: 0.765) // #BCB9C3
     static let cardStroke = Color.white.opacity(0.08)
-    static let pink = Color(red: 1.0, green: 0.176, blue: 0.47)           // #ff2d78
-    static let gold = Color(red: 1.0, green: 0.71, blue: 0.25)
-    static let violet = Color(red: 0.58, green: 0.36, blue: 1.0)
+    static let pink = Color(red: 1.0, green: 0.475, blue: 0.592)          // #FF7997
+    static let gold = Color(red: 0.957, green: 0.780, blue: 0.490)        // #F4C77D
+    static let onGradient = Color(red: 0.090, green: 0.067, blue: 0.094)  // #171118 contrast
+    static let violet = pink // legacy alias, no third hue
+    static let screenPad: CGFloat = 20
+    static let cardRadius: CGFloat = 16
+    static let sheetRadius: CGFloat = 24
+    static let coverRadius: CGFloat = 10
     static var gradient: LinearGradient {
         LinearGradient(colors: [pink, gold], startPoint: .leading, endPoint: .trailing)
     }
     static var softGradient: LinearGradient {
-        LinearGradient(colors: [pink.opacity(0.85), violet.opacity(0.7), gold.opacity(0.85)],
+        LinearGradient(colors: [pink.opacity(0.9), gold.opacity(0.9)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// Brand motif: two concentric arcs with gap + gold dot (record grooves)
+struct ArcMotif: View {
+    var size: CGFloat = 64
+    var body: some View {
+        ZStack {
+            Circle().trim(from: 0.08, to: 0.92).stroke(MP.pink, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .frame(width: size, height: size).rotationEffect(.degrees(-50))
+            Circle().trim(from: 0.08, to: 0.92).stroke(MP.textSecondary.opacity(0.7), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .frame(width: size * 0.68, height: size * 0.68).rotationEffect(.degrees(-50))
+            Circle().fill(MP.gold).frame(width: size * 0.11, height: size * 0.11)
+                .offset(x: size * 0.36, y: -size * 0.36)
+        }.frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
+struct EmptyStateView: View {
+    let title: String; let detail: String
+    var actionTitle: String? = nil; var action: (() -> Void)? = nil
+    var body: some View {
+        VStack(spacing: 12) {
+            ArcMotif(size: 64)
+            Text(title).font(.headline).foregroundStyle(MP.textPrimary).multilineTextAlignment(.center)
+            Text(detail).font(.subheadline).foregroundStyle(MP.textSecondary).multilineTextAlignment(.center)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                    .padding(.horizontal, 24).frame(minHeight: 44)
+                    .background(MP.gradient).clipShape(Capsule()).buttonStyle(PressScaleStyle())
+            }
+        }.padding(24).frame(maxWidth: .infinity)
+    }
+}
+
+struct PressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.timingCurve(0.2, 0, 0, 1, duration: 0.14), value: configuration.isPressed)
     }
 }
 
@@ -379,9 +427,9 @@ struct HomeView: View {
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Music Player")
+                Text("晶卫")
                     .font(.system(size: 27, weight: .heavy))
-                    .foregroundStyle(MP.gradient)
+                    .foregroundStyle(MP.textPrimary)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Text("\(greeting)，今天想听点什么？")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -403,7 +451,7 @@ struct HomeView: View {
                 Spacer()
             }
             .padding(.horizontal, 16)
-            .frame(height: 44)
+            .frame(minHeight: 44)
             .background(MP.card)
             .clipShape(Capsule())
             .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
@@ -411,7 +459,7 @@ struct HomeView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - 随机听歌 / 热榜入口
+    // MARK: - 随机听歌 / 主题探索入口
 
     private var discoverRow: some View {
         HStack(spacing: 12) {
@@ -447,8 +495,8 @@ struct HomeView: View {
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(MP.gold)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("热榜").font(.headline).foregroundStyle(.primary).lineLimit(1)
-                        Text("大家都在听")
+                        Text("主题探索").font(.headline).foregroundStyle(.primary).lineLimit(1)
+                        Text("按搜索结果整理")
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -461,7 +509,7 @@ struct HomeView: View {
                     .stroke(MP.cardStroke, lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("热榜")
+            .accessibilityLabel("主题探索")
         }
     }
 
@@ -593,8 +641,8 @@ private var aboutCard: some View {
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption)
                 }
-                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 14).frame(height: 44)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                .padding(.horizontal, 14).frame(minHeight: 44)
                 .background(MP.gradient).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             Text("github.com/suisui9527/music-player")
@@ -625,8 +673,8 @@ private var aboutCard: some View {
                 .multilineTextAlignment(.center)
             Button(action: store.enabledPlugins.isEmpty ? goSources : goSearch) {
                 Text(store.enabledPlugins.isEmpty ? "去导入音源" : "去搜歌")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 26).frame(height: 42)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                    .padding(.horizontal, 26).frame(minHeight: 42)
                     .background(MP.gradient).clipShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -642,9 +690,9 @@ private var aboutCard: some View {
 }
 
 
-// MARK: - 热榜
+// MARK: - 主题探索
 
-/// 热榜：无内置榜单接口时，用通用热词搜索聚合，按搜索顺序排名展示。
+/// 主题探索：无内置榜单接口时，用通用热词搜索聚合，按搜索顺序排名展示。
 /// 不显示任何平台/音源名称。
 struct HotChartView: View {
     @EnvironmentObject var store: SourceStore
@@ -660,23 +708,23 @@ struct HotChartView: View {
                 if loading && songs.isEmpty {
                     VStack(spacing: 14) {
                         ProgressView().tint(MP.pink)
-                        Text("正在加载热榜…").foregroundStyle(.secondary)
+                        Text("正在加载主题探索…").foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if songs.isEmpty {
                     VStack(spacing: 14) {
                         Image(systemName: "flame")
                             .font(.system(size: 40)).foregroundStyle(MP.gold)
-                        Text(failed ? "热榜加载失败" : "热榜暂时没有歌")
+                        Text(failed ? "主题探索加载失败" : "主题探索暂时没有歌")
                             .font(.headline)
                         Text(store.enabledPlugins.isEmpty
-                             ? "先导入一个 JS 音源，再来看热榜"
+                             ? "先导入一个 JS 音源，再来看主题探索"
                              : "检查网络后重试")
                             .font(.subheadline).foregroundStyle(.secondary)
                         Button { Task { await load() } } label: {
                             Text("重试")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                .padding(.horizontal, 28).frame(height: 42)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                                .padding(.horizontal, 28).frame(minHeight: 42)
                                 .background(MP.gradient).clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -719,7 +767,7 @@ struct HotChartView: View {
                 }
             }
             .background(MP.bg.ignoresSafeArea())
-            .navigationTitle("热榜")
+            .navigationTitle("主题探索")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -727,7 +775,7 @@ struct HotChartView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                     .disabled(loading)
-                    .accessibilityLabel("刷新热榜")
+                    .accessibilityLabel("刷新主题探索")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
@@ -748,7 +796,7 @@ struct HotChartView: View {
                 player.play(song: first, in: songs)
             } label: {
                 Label("全部播放", systemImage: "play.fill")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background(MP.gradient)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -760,7 +808,7 @@ struct HotChartView: View {
                 player.shuffle = false
                 player.repeatOne = false
                 player.play(song: first, in: queue)
-                player.showToast("热榜随机播放")
+                player.showToast("主题探索随机播放")
             } label: {
                 Label("随机播放", systemImage: "shuffle")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
@@ -779,7 +827,7 @@ struct HotChartView: View {
         guard !loading else { return }
         guard !store.enabledPlugins.isEmpty else {
             failed = true
-            player.showToast("还没有启用的音源，先导入一个 JS 音源再看热榜")
+            player.showToast("还没有启用的音源，先导入一个 JS 音源再看主题探索")
             return
         }
         loading = true
@@ -798,7 +846,7 @@ struct HotChartView: View {
         songs = Array(merged.prefix(50))
         if songs.isEmpty {
             failed = true
-            player.showToast("热榜加载失败", actionLabel: "重试") {
+            player.showToast("主题探索加载失败", actionLabel: "重试") {
                 Task { @MainActor in await load() }
             }
         }
@@ -866,15 +914,15 @@ struct SearchView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .frame(height: 44)
+            .frame(minHeight: 44)
             .background(MP.card)
             .clipShape(Capsule())
             .overlay(Capsule().stroke(fieldFocused ? MP.pink.opacity(0.6) : MP.cardStroke,
                                       lineWidth: 1))
             Button { Task { await search() } } label: {
                 Text("搜索")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 18).frame(height: 44)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                    .padding(.horizontal, 18).frame(minHeight: 44)
                     .background(MP.gradient).clipShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -909,7 +957,7 @@ struct SearchView: View {
                             } label: {
                                 Text(word)
                                     .font(.subheadline).foregroundStyle(.primary)
-                                    .padding(.horizontal, 16).frame(height: 44)
+                                    .padding(.horizontal, 16).frame(minHeight: 44)
                                     .background(MP.pink.opacity(0.14))
                                     .clipShape(Capsule())
                                     .overlay(Capsule().stroke(
@@ -933,7 +981,7 @@ struct SearchView: View {
                         } label: {
                             Text(word)
                                 .font(.subheadline).foregroundStyle(.primary)
-                                .padding(.horizontal, 16).frame(height: 44)
+                                .padding(.horizontal, 16).frame(minHeight: 44)
                                 .background(MP.card).clipShape(Capsule())
                                 .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
                         }
@@ -1059,7 +1107,7 @@ struct SourcesView: View {
                                 Text("没音源？先体验演示（30 秒试听）")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(MP.pink)
-                                    .padding(.horizontal, 16).frame(height: 44)
+                                    .padding(.horizontal, 16).frame(minHeight: 44)
                                     .background(MP.pink.opacity(0.14))
                                     .clipShape(Capsule())
                             }
@@ -1188,8 +1236,8 @@ struct LibraryView: View {
                                 .foregroundStyle(.secondary)
                             Button(action: goSearch) {
                                 Text("去搜歌")
-                                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                    .padding(.horizontal, 26).frame(height: 42)
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                                    .padding(.horizontal, 26).frame(minHeight: 42)
                                     .background(MP.gradient).clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
@@ -1288,15 +1336,15 @@ struct LibraryView: View {
                     HStack(spacing: 12) {
                         Button { showNewPlaylist = true } label: {
                             Text("新建歌单")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                .padding(.horizontal, 22).frame(height: 42)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                                .padding(.horizontal, 22).frame(minHeight: 42)
                                 .background(MP.gradient).clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         Button { showImport = true } label: {
                             Text("导入歌单")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                .padding(.horizontal, 22).frame(height: 42)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                                .padding(.horizontal, 22).frame(minHeight: 42)
                                 .background(MP.card).clipShape(Capsule())
                                 .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
                         }
@@ -1496,8 +1544,8 @@ struct LibraryView: View {
                     Text(selectedKeys.isEmpty
                          ? "选择要删除的歌曲"
                          : "删除所选 \(selectedKeys.count) 首")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity).frame(height: 46)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(MP.onGradient)
+                        .frame(maxWidth: .infinity).frame(minHeight: 46)
                         .background(selectedKeys.isEmpty
                                     ? Color.white.opacity(0.12) : Color.red.opacity(0.85))
                         .clipShape(Capsule())

@@ -606,7 +606,7 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
         }
-        .frame(height: 44)
+        .frame(minHeight: 44)
         .padding(.bottom, 4)
     }
 
