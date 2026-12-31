@@ -208,9 +208,9 @@ struct ImportPlaylistView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("粘贴网易云歌单链接（分享文案、短链、歌单 id 都行），QQ 链接尽力解析。")
+                    Text("粘贴歌单链接（分享文案、短链、歌单 id 都行）。")
                         .font(.subheadline).foregroundStyle(.secondary)
-                    TextField("https://music.163.com/playlist?id=…", text: $linkText,
+                    TextField("粘贴歌单链接", text: $linkText,
                               axis: .vertical)
                         .lineLimit(2...4)
                         .textInputAutocapitalization(.never)

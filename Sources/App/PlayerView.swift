@@ -199,7 +199,7 @@ struct PlayerView: View {
         withAnimation(.easeOut(duration: 0.4)) { showSwipeHint = false }
     }
 
-    // MARK: - 上下滑切歌（汽水式：上滑下一曲，下滑上一曲，左右滑同理）
+    // MARK: - 上下滑切歌（上滑下一曲，下滑上一曲，左右滑同理）
 
     private var swipeGesture: some Gesture {
         DragGesture(minimumDistance: 24)
@@ -303,7 +303,7 @@ struct PlayerView: View {
         }
     }
 
-    // MARK: - 黑胶唱片（QQ 音乐标志性布局，点按切换歌词）
+    // MARK: - 黑胶唱片（点按切换歌词）
 
     private func discArea(diameter: CGFloat, expand: Bool = true) -> some View {
         ZStack(alignment: .topTrailing) {

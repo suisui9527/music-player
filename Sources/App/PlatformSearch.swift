@@ -1,20 +1,20 @@
 import Foundation
 
 /// 内置平台搜索。LX 音源 JS 只负责取播放链接，搜索由播放器自己做。
-/// 目前只接了验证可用的网易云（wy）和酷我（kw）；
-/// QQ 搜索需要登录，酷狗/咪咕/汽水接口未验证，暂不提供，不做假结果。
+/// 目前只接了验证可用的平台一和平台二；
+/// 其他平台接口未验证，暂不提供，不做假结果。
 enum PlatformSearch {
     static let supported = ["wy", "kw"]
 
     static func platformName(_ code: String) -> String {
         switch code {
-        case "wy": return "网易云"
-        case "kw": return "酷我"
-        case "tx": return "QQ音乐"
-        case "kg": return "酷狗"
-        case "mg": return "咪咕"
-        case "qs": return "汽水"
-        default: return code
+        case "wy": return "平台一"
+        case "kw": return "平台二"
+        case "tx": return "平台三"
+        case "kg": return "平台四"
+        case "mg": return "平台五"
+        case "qs": return "平台六"
+        default: return "平台"
         }
     }
 
@@ -58,7 +58,7 @@ enum PlatformSearch {
             platform: platform, rawJSON: raw)
     }
 
-    // MARK: - 网易云 wy
+    // MARK: - 平台一
 
     private static func searchWy(keyword: String, plugin: SourcePlugin) async throws -> [Song] {
         let kw = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
@@ -102,7 +102,7 @@ enum PlatformSearch {
         }
     }
 
-    // MARK: - 酷我 kw
+    // MARK: - 平台二
 
     private static func searchKw(keyword: String, plugin: SourcePlugin) async throws -> [Song] {
         let kw = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword

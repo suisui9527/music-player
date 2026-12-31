@@ -122,7 +122,7 @@ struct ToastView: View {
     }
 }
 
-// MARK: - 歌曲行（QQ 音乐式：封面 + 标题 + 歌手·专辑 + 标签 + 红心）
+// MARK: - 歌曲行（封面 + 标题 + 歌手·专辑 + 标签 + 红心）
 
 struct SongRow: View {
     @EnvironmentObject var store: SourceStore
@@ -831,7 +831,7 @@ struct SourcesView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                             if plugin.isLX {
                                 let codes = plugin.lxSources ?? ["wy", "kw"]
-                                Text("平台：\(codes.map { PlatformSearch.platformName($0) }.joined(separator: "、"))（搜索已接：网易云、酷我）")
+                                Text("平台：\(codes.map { PlatformSearch.platformName($0) }.joined(separator: "、"))（搜索已接：平台一、平台二）")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             NavigationLink {
@@ -1021,7 +1021,7 @@ struct LibraryView: View {
             }
             if store.playlists.isEmpty {
                 VStack(spacing: 12) {
-                    Text("还没有歌单，新建一个，或导入网易云歌单链接")
+                    Text("还没有歌单，新建一个，或导入歌单链接")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     HStack(spacing: 12) {

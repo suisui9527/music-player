@@ -1,6 +1,6 @@
 import Foundation
 
-/// 歌单导入：粘贴网易云 / QQ 音乐歌单链接，解析成本地歌单。
+/// 歌单导入：粘贴歌单链接，解析成本地歌单。
 /// 歌曲只存元数据快照，播放取链仍走用户导入的 LX 音源。
 struct ImportedPlaylist {
     var name: String
@@ -17,9 +17,9 @@ enum PlaylistImportError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unrecognizedLink: return "没认出这个链接，粘贴网易云歌单链接试试"
+        case .unrecognizedLink: return "没认出这个链接，粘贴歌单链接试试"
         case .privateOrMissing: return "歌单不存在或是私密歌单，导入不了"
-        case .qqUnsupported: return "QQ歌单暂不支持，请用网易云链接"
+        case .qqUnsupported: return "该歌单链接暂不支持，请换一个链接试试"
         case .noPlugin: return "先去「音源」导入一个音源，再导入歌单"
         case .network(let msg): return "网络出错：\(msg)"
         }
@@ -46,7 +46,7 @@ enum PlaylistImport {
             return try await fetchQQ(id: id, plugin: plugin)
         }
 
-        // 网易云短链：先跟随跳转拿到真实地址
+        // 歌单短链：先跟随跳转拿到真实地址
         var candidate = trimmed
         if trimmed.contains("163cn.tv") {
             candidate = await resolveShortLink(from: trimmed) ?? trimmed
@@ -122,7 +122,7 @@ enum PlaylistImport {
         "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
     ]
 
-    // MARK: - 网易云
+    // MARK: - 平台一
 
     private static func fetchWy(id: String, plugin: SourcePlugin) async throws -> ImportedPlaylist {
         let obj = try await getJSON(
@@ -167,7 +167,7 @@ enum PlaylistImport {
         return ImportedPlaylist(name: name, cover: cover, songs: songs)
     }
 
-    /// 网易云 track → Song，字段映射与 PlatformSearch 搜索一致（LX musicInfo）
+    /// 平台 track → Song，字段映射与 PlatformSearch 搜索一致（LX musicInfo）
     private static func wySong(from item: [String: Any], plugin: SourcePlugin) -> Song? {
         guard let idNum = item["id"] as? NSNumber,
               let name = item["name"] as? String else { return nil }
@@ -200,7 +200,7 @@ enum PlaylistImport {
             duration: duration, cover: cover, musicInfo: info)
     }
 
-    // MARK: - QQ 音乐（尽力而为，结构不对就明确提示，不崩）
+    // MARK: - 其他平台（尽力而为，结构不对就明确提示，不崩）
 
     private static func fetchQQ(id: String, plugin: SourcePlugin) async throws -> ImportedPlaylist {
         let url = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg"
