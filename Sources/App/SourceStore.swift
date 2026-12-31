@@ -1,0 +1,170 @@
+import Foundation
+
+@MainActor
+final class SourceStore: ObservableObject {
+    @Published var plugins: [SourcePlugin] = []
+    @Published var favorites: [Song] = []
+    @Published var history: [Song] = []
+    private var runtimes: [String: SourceRuntime] = [:]
+
+    private var baseDir: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("FoliaPlayer", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+    private var scriptsDir: URL {
+        let dir = baseDir.appendingPathComponent("Sources", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    init() {
+        load()
+        if plugins.isEmpty { installDemo() }
+    }
+
+    // MARK: - 持久化
+
+    private func load() {
+        let dec = JSONDecoder()
+        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("plugins.json")),
+           let v = try? dec.decode([SourcePlugin].self, from: d) { plugins = v }
+        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("favorites.json")),
+           let v = try? dec.decode([Song].self, from: d) { favorites = v }
+        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("history.json")),
+           let v = try? dec.decode([Song].self, from: d) { history = v }
+    }
+
+    private func save() {
+        let enc = JSONEncoder()
+        if let d = try? enc.encode(plugins) {
+            try? d.write(to: baseDir.appendingPathComponent("plugins.json"), options: .atomic)
+        }
+        if let d = try? enc.encode(favorites) {
+            try? d.write(to: baseDir.appendingPathComponent("favorites.json"), options: .atomic)
+        }
+        if let d = try? enc.encode(history) {
+            try? d.write(to: baseDir.appendingPathComponent("history.json"), options: .atomic)
+        }
+    }
+
+    // MARK: - 音源管理
+
+    private func installDemo() {
+        guard let url = Bundle.main.url(forResource: "demo-source", withExtension: "js"),
+              let script = try? String(contentsOf: url, encoding: .utf8) else { return }
+        _ = try? addPlugin(script: script, isDemo: true)
+    }
+
+    /// 从 JS 文本里提取域名，供导入时让用户确认
+    static func extractDomains(_ script: String) -> [String] {
+        let pattern = #"https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,})"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = script as NSString
+        var set = Set<String>()
+        for m in regex.matches(in: script, range: NSRange(location: 0, length: ns.length)) {
+            set.insert(ns.substring(with: m.range(at: 1)))
+        }
+        return set.sorted()
+    }
+
+    /// 读取 JS 里的 name/version（简单正则，不执行代码）
+    static func parseMeta(_ script: String) -> (name: String, version: String) {
+        func grab(_ key: String) -> String? {
+            let pattern = key + #"\s*:\s*['"]([^'"]+)['"]"#
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let m = regex.firstMatch(in: script,
+                      range: NSRange(location: 0, length: (script as NSString).length))
+            else { return nil }
+            return (script as NSString).substring(with: m.range(at: 1))
+        }
+        return (grab("name") ?? "未命名音源", grab("version") ?? "1.0.0")
+    }
+
+    @discardableResult
+    func addPlugin(script: String, isDemo: Bool = false) throws -> SourcePlugin {
+        let meta = Self.parseMeta(script)
+        let plugin = SourcePlugin(
+            id: UUID().uuidString, name: meta.name, version: meta.version,
+            enabled: true, isDemo: isDemo,
+            approvedDomains: Self.extractDomains(script), importedAt: Date())
+        // 先试运行，确认是有效音源再落盘
+        let storageURL = scriptsDir.appendingPathComponent(plugin.id + ".storage.json")
+        let runtime = try SourceRuntime(plugin: plugin, script: script, storageURL: storageURL)
+        try script.write(to: scriptsDir.appendingPathComponent(plugin.id + ".js"),
+                         atomically: true, encoding: .utf8)
+        plugins.append(plugin)
+        runtimes[plugin.id] = runtime
+        save()
+        return plugin
+    }
+
+    func removePlugin(_ plugin: SourcePlugin) {
+        plugins.removeAll { $0.id == plugin.id }
+        runtimes.removeValue(forKey: plugin.id)
+        try? FileManager.default.removeItem(
+            at: scriptsDir.appendingPathComponent(plugin.id + ".js"))
+        try? FileManager.default.removeItem(
+            at: scriptsDir.appendingPathComponent(plugin.id + ".storage.json"))
+        save()
+    }
+
+    func setEnabled(_ plugin: SourcePlugin, _ on: Bool) {
+        if let i = plugins.firstIndex(where: { $0.id == plugin.id }) {
+            plugins[i].enabled = on
+            save()
+        }
+    }
+
+    func runtime(for plugin: SourcePlugin) -> SourceRuntime? {
+        if let r = runtimes[plugin.id] { return r }
+        guard let script = try? String(
+            contentsOf: scriptsDir.appendingPathComponent(plugin.id + ".js"),
+            encoding: .utf8) else { return nil }
+        let storageURL = scriptsDir.appendingPathComponent(plugin.id + ".storage.json")
+        let r = try? SourceRuntime(plugin: plugin, script: script, storageURL: storageURL)
+        runtimes[plugin.id] = r
+        return r
+    }
+
+    var enabledPlugins: [SourcePlugin] { plugins.filter { $0.enabled } }
+
+    // MARK: - 搜索（聚合所有启用音源）
+
+    func searchAll(keyword: String) async -> (songs: [Song], errors: [String]) {
+        var songs: [Song] = []
+        var errors: [String] = []
+        for plugin in enabledPlugins {
+            guard let runtime = runtime(for: plugin) else { continue }
+            do {
+                songs += try await runtime.search(keyword: keyword)
+            } catch {
+                errors.append("\(plugin.name)：\(error.localizedDescription)")
+            }
+        }
+        return (songs, errors)
+    }
+
+    // MARK: - 收藏 / 历史
+
+    func isFavorite(_ song: Song) -> Bool {
+        favorites.contains { $0.uniqueKey == song.uniqueKey }
+    }
+
+    func toggleFavorite(_ song: Song) {
+        if isFavorite(song) {
+            favorites.removeAll { $0.uniqueKey == song.uniqueKey }
+        } else {
+            favorites.insert(song, at: 0)
+        }
+        save()
+    }
+
+    func addHistory(_ song: Song) {
+        history.removeAll { $0.uniqueKey == song.uniqueKey }
+        history.insert(song, at: 0)
+        if history.count > 200 { history = Array(history.prefix(200)) }
+        save()
+    }
+}
