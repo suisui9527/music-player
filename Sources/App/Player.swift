@@ -13,14 +13,22 @@ final class Player: ObservableObject {
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
     @Published var lyrics: [LyricLine] = []
-    @Published var quality: String = "320k"
+    @Published var quality: String =
+        UserDefaults.standard.string(forKey: "defaultQuality") ?? "320k"
     @Published var repeatOne = false
     @Published var shuffle = false
     /// 本次运行内确认无可用音源的歌曲（uniqueKey），列表里灰显+“暂无音源”标签
     @Published var failedKeys: Set<String> = []
     /// 非阻塞提示（自动跳过/切换平台），2.5 秒自动消失，不再弹阻塞 alert
     @Published var toast: String?
+    /// toast 上的操作按钮（如「撤销」），5 秒内可点
+    @Published var toastActionLabel: String?
+    private var toastAction: (() -> Void)?
     private var toastTask: Task<Void, Never>?
+    /// 睡眠定时结束时间 / 剩余秒数（播放页倒计时显示）
+    @Published var sleepEndsAt: Date?
+    @Published var sleepRemaining: Double = 0
+    private var sleepTask: Task<Void, Never>?
     /// CI 截图 mock 模式：冻结进度/歌词位置，时间观察器不打扰画面
     var mockFrozen = false
 
@@ -69,18 +77,46 @@ final class Player: ObservableObject {
     private var loadGeneration = 0
 
     func showToast(_ text: String) {
+        presentToast(text, actionLabel: nil, action: nil, seconds: 2.5)
+    }
+
+    /// 带操作按钮的 toast（如删除后「撤销」），默认停留 5 秒
+    func showToast(_ text: String, actionLabel: String,
+                   action: @escaping () -> Void) {
+        presentToast(text, actionLabel: actionLabel, action: action, seconds: 5)
+    }
+
+    private func presentToast(_ text: String, actionLabel: String?,
+                              action: (() -> Void)?, seconds: Double) {
         toast = text
+        toastActionLabel = actionLabel
+        toastAction = action
         toastTask?.cancel()
         toastTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
-            if !Task.isCancelled { toast = nil }
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if !Task.isCancelled {
+                toast = nil
+                toastActionLabel = nil
+                toastAction = nil
+            }
         }
+    }
+
+    func performToastAction() {
+        let action = toastAction
+        toastTask?.cancel()
+        toast = nil
+        toastActionLabel = nil
+        toastAction = nil
+        action?()
     }
 
     /// fallbackTried：本首已试过跨平台兜底，避免循环；
     /// consecutiveSkips：连续自动跳过计数，上限 3 首防无限跳
     private func loadCurrent(fallbackTried: Bool = false,
-                             consecutiveSkips: Int = 0) async {
+                             consecutiveSkips: Int = 0,
+                             resumeAt: Double = 0,
+                             autoplay: Bool = true) async {
         guard let song = current else { isLoading = false; return }
         guard let store,
               let plugin = store.plugins.first(where: { $0.id == song.sourceId }),
@@ -93,7 +129,8 @@ final class Player: ObservableObject {
         let generation = loadGeneration
         isLoading = true
         // 进度立刻归零并用新歌时长占位，避免旧歌时间继续走、加载完再跳
-        currentTime = 0
+        // （音质重取时保留原进度显示，不跳回 0）
+        currentTime = resumeAt
         duration = song.duration ?? 0
         lyrics = []
         let resolveStart = Date()
@@ -101,7 +138,8 @@ final class Player: ObservableObject {
             let (urlString, headers) = try await runtime.playURL(song: song, quality: quality)
             guard generation == loadGeneration else { return }
             try startPlayback(song: song, urlString: urlString, headers: headers,
-                              store: store, runtime: runtime, generation: generation)
+                              store: store, runtime: runtime, generation: generation,
+                              resumeAt: resumeAt, autoplay: autoplay)
             store.recordHealth(pluginId: plugin.id, success: true,
                                responseMs: Date().timeIntervalSince(resolveStart) * 1000)
             failedKeys.remove(song.uniqueKey)
@@ -110,7 +148,8 @@ final class Player: ObservableObject {
             store.recordHealth(pluginId: plugin.id, success: false, error: error)
             if !fallbackTried,
                await crossPlatformFallback(song: song, plugin: plugin, runtime: runtime,
-                                           store: store, generation: generation) {
+                                           store: store, generation: generation,
+                                           resumeAt: resumeAt, autoplay: autoplay) {
                 return
             }
             guard generation == loadGeneration else { return }
@@ -121,7 +160,8 @@ final class Player: ObservableObject {
 
     private func startPlayback(song: Song, urlString: String, headers: [String: String],
                                store: SourceStore, runtime: SourceRuntime,
-                               generation: Int) throws {
+                               generation: Int, resumeAt: Double = 0,
+                               autoplay: Bool = true) throws {
         guard let url = URL(string: urlString) else {
             throw SourceError.script("播放地址无效")
         }
@@ -134,10 +174,15 @@ final class Player: ObservableObject {
             "AVURLAssetHTTPHeaderFieldsKey": headers
         ])
         avPlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-        avPlayer.play()
-        isPlaying = true
+        avPlayer.volume = 1
+        if resumeAt > 0 {
+            avPlayer.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600),
+                          toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        if autoplay { avPlayer.play() }
+        isPlaying = autoplay
         isLoading = false
-        currentTime = 0
+        currentTime = resumeAt
         duration = song.duration ?? 0
         store.addHistory(song)
         updateNowPlaying(song: song)
@@ -152,7 +197,8 @@ final class Player: ObservableObject {
     /// 用同一个 LX 音源取链。成功则替换队列当前项的元数据/封面并播放。
     private func crossPlatformFallback(song: Song, plugin: SourcePlugin,
                                        runtime: SourceRuntime, store: SourceStore,
-                                       generation: Int) async -> Bool {
+                                       generation: Int, resumeAt: Double = 0,
+                                       autoplay: Bool = true) async -> Bool {
         guard plugin.isLX, let platform = song.platform,
               platform == "wy" || platform == "kw" else { return false }
         let other = platform == "wy" ? "kw" : "wy"
@@ -169,7 +215,8 @@ final class Player: ObservableObject {
             queue[index] = match
             duration = match.duration ?? 0
             try startPlayback(song: match, urlString: urlString, headers: headers,
-                              store: store, runtime: runtime, generation: generation)
+                              store: store, runtime: runtime, generation: generation,
+                              resumeAt: resumeAt, autoplay: autoplay)
             store.recordHealth(pluginId: plugin.id, success: true)
             showToast("已切换到\(PlatformSearch.platformName(other))继续播放")
             return true
@@ -255,6 +302,113 @@ final class Player: ObservableObject {
         }
         index = (index - 1 + queue.count) % queue.count
         Task { await loadCurrent() }
+    }
+
+    // MARK: - 队列管理
+
+    func jumpToQueueItem(at i: Int) {
+        guard queue.indices.contains(i) else { return }
+        if i == index { toggle(); return }
+        index = i
+        Task { await loadCurrent() }
+    }
+
+    /// 移除队列项；删当前首则播顶上来的下一首，删完最后一首则停
+    func removeFromQueue(at i: Int) {
+        guard queue.indices.contains(i) else { return }
+        let removed = queue[i]
+        let wasCurrent = i == index
+        queue.remove(at: i)
+        if queue.isEmpty {
+            stopPlayback()
+        } else if wasCurrent {
+            index = min(i, queue.count - 1)
+            Task { await loadCurrent() }
+        } else if i < index {
+            index -= 1
+        }
+        showToast("已从队列移除《\(removed.title)》", actionLabel: "撤销") { [weak self] in
+            guard let self else { return }
+            let at = min(i, self.queue.count)
+            self.queue.insert(removed, at: at)
+            if wasCurrent {
+                self.index = at
+                Task { await self.loadCurrent() }
+            } else if at <= self.index {
+                self.index += 1
+            }
+        }
+    }
+
+    func clearQueue() {
+        queue = []
+        stopPlayback()
+    }
+
+    private func stopPlayback() {
+        loadGeneration += 1
+        avPlayer.pause()
+        avPlayer.replaceCurrentItem(with: nil)
+        avPlayer.volume = 1
+        index = -1
+        isPlaying = false
+        isLoading = false
+        currentTime = 0
+        duration = 0
+        lyrics = []
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    // MARK: - 音质（切换立即重取当前歌，保留进度）
+
+    func setQuality(_ q: String) {
+        guard q != quality else { return }
+        quality = q
+        UserDefaults.standard.set(q, forKey: "defaultQuality")
+        guard current != nil, !isLoading else {
+            showToast("音质已切到 \(q)")
+            return
+        }
+        let resume = currentTime
+        let wasPlaying = isPlaying
+        showToast("音质切到 \(q)，重新加载中…")
+        Task { await loadCurrent(resumeAt: resume, autoplay: wasPlaying) }
+    }
+
+    // MARK: - 睡眠定时（到点淡出暂停）
+
+    func setSleepTimer(minutes: Int?) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        avPlayer.volume = 1
+        guard let minutes, minutes > 0 else {
+            sleepEndsAt = nil
+            sleepRemaining = 0
+            showToast("睡眠定时已关闭")
+            return
+        }
+        let end = Date().addingTimeInterval(Double(minutes) * 60)
+        sleepEndsAt = end
+        sleepRemaining = Double(minutes) * 60
+        showToast("\(minutes) 分钟后停止播放")
+        sleepTask = Task { @MainActor in
+            while !Task.isCancelled {
+                let remaining = end.timeIntervalSinceNow
+                if remaining <= 0 { break }
+                sleepRemaining = remaining
+                // 最后 5 秒线性淡出，不突然断声
+                avPlayer.volume = remaining < 5 ? Float(max(remaining / 5, 0)) : 1
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            avPlayer.pause()
+            isPlaying = false
+            avPlayer.volume = 1
+            sleepEndsAt = nil
+            sleepRemaining = 0
+            updateNowPlayingTime()
+            showToast("睡眠定时到，已停止播放")
+        }
     }
 
     func seek(to seconds: Double) {

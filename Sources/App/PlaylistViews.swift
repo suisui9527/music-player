@@ -81,7 +81,6 @@ struct PlaylistDetailView: View {
     let playlistId: String
     @State private var showRename = false
     @State private var renameText = ""
-    @State private var showDelete = false
 
     private var playlist: Playlist? { store.playlist(id: playlistId) }
 
@@ -118,7 +117,10 @@ struct PlaylistDetailView: View {
                                 showRename = true
                             } label: { Label("重命名", systemImage: "pencil") }
                             Button(role: .destructive) {
-                                showDelete = true
+                                let undo = store.deletePlaylistWithUndo(playlist)
+                                player.showToast("已删除歌单「\(playlist.name)」",
+                                                 actionLabel: "撤销", action: undo)
+                                dismiss()
                             } label: { Label("删除歌单", systemImage: "trash") }
                         } label: {
                             Image(systemName: "ellipsis.circle")
@@ -164,10 +166,10 @@ struct PlaylistDetailView: View {
                         .listRowBackground(MP.card)
                     }
                     .onDelete { offsets in
-                        for i in offsets {
-                            store.removeSong(playlist.songs[i], from: playlist)
-                        }
-                        player.showToast("已从歌单移除")
+                        let removed = offsets.map { playlist.songs[$0] }
+                        let undo = store.removeSongsWithUndo(removed, from: playlist)
+                        player.showToast("已从歌单移除 \(removed.count) 首",
+                                         actionLabel: "撤销", action: undo)
                     }
                 }
             } header: {
@@ -180,15 +182,6 @@ struct PlaylistDetailView: View {
             TextField("歌单名", text: $renameText)
             Button("保存") { store.renamePlaylist(playlist, to: renameText) }
             Button("取消", role: .cancel) {}
-        }
-        .alert("删除歌单「\(playlist.name)」？", isPresented: $showDelete) {
-            Button("删除", role: .destructive) {
-                store.deletePlaylist(playlist)
-                dismiss()
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("只删歌单，歌曲和收藏不受影响。")
         }
     }
 

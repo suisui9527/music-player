@@ -17,6 +17,7 @@ struct PlayerView: View {
     /// 首次打开播放页的手势提示（只出现一次，消失即永久不再显示）
     @AppStorage("swipeHintShown") private var swipeHintShown = false
     @State private var showSwipeHint = false
+    @State private var showQueue = false
     @State private var hintPulse = false
 
     private var theme: LyricTheme { LyricTheme(rawValue: themeRaw) ?? .vivid }
@@ -57,20 +58,13 @@ struct PlayerView: View {
                     swipeHint
                         .transition(.opacity)
                 }
-                // toast 必须在 sheet 内也可见（根视图的被 sheet 挡住）
-                if let toast = player.toast {
-                    VStack {
-                        Spacer()
-                        ToastView(text: toast)
-                            .padding(.horizontal, 24).padding(.bottom, 28)
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .allowsHitTesting(false)
-                }
+                // toast 必须在 sheet 内也可见（根视图的被 sheet 挡住），含撤销按钮
+                ToastOverlay()
             }
             .frame(width: w, height: h)
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showQueue) { QueueView() }
         .onAppear {
             // 首次打开播放页才提示；Mock 截图模式不显示，保证截图干净
             guard !swipeHintShown, MockSeed.mode == nil else { return }
@@ -534,7 +528,7 @@ struct PlayerView: View {
     // MARK: - 操作行：收藏 / 来源 / 音质
 
     private var actionRow: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 2) {
             if let song = player.current {
                 Button {
                     let was = store.isFavorite(song)
@@ -553,8 +547,7 @@ struct PlayerView: View {
             Menu {
                 ForEach(["128k", "320k", "flac"], id: \.self) { q in
                     Button {
-                        player.quality = q
-                        player.showToast("音质已切到 \(q)，下一首生效")
+                        player.setQuality(q)
                     } label: {
                         if player.quality == q {
                             Label(q, systemImage: "checkmark")
@@ -574,6 +567,35 @@ struct PlayerView: View {
                 .background(Color.white.opacity(0.09))
                 .clipShape(Capsule())
             }
+            Menu {
+                Button("关闭") { player.setSleepTimer(minutes: nil) }
+                ForEach([15, 30, 45, 60], id: \.self) { m in
+                    Button("\(m) 分钟后停止") { player.setSleepTimer(minutes: m) }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: player.sleepEndsAt == nil
+                          ? "moon.zzz" : "moon.zzz.fill")
+                    if player.sleepEndsAt != nil {
+                        Text(formatTime(player.sleepRemaining))
+                            .font(.caption.monospacedDigit())
+                    }
+                }
+                .font(.system(size: 17))
+                .foregroundStyle(player.sleepEndsAt == nil
+                                 ? .white.opacity(0.85) : MP.gold)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("睡眠定时")
+            Button { showQueue = true } label: {
+                Image(systemName: "list.bullet")
+                    .font(.system(size: 19))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("播放队列")
             Button {
                 withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() }
             } label: {

@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - 音源健康（行内状态点 / 诊断页）
 
@@ -141,12 +140,9 @@ struct OnboardingCard: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
     @State private var expanded = true
-    @State private var showImporter = false
-    @State private var showURLAlert = false
-    @State private var urlText = ""
-    @State private var pendingScript: String?
 
     var body: some View {
+        SourceImportHost { actions in
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles").foregroundStyle(MP.pink)
@@ -166,14 +162,14 @@ struct OnboardingCard: View {
                 stepRow(2, "确认授权域名", "导入时会列出它要访问的域名，你确认才放行")
                 stepRow(3, "搜歌播放", "回搜索页输入歌名，点任意一首开始听")
                 HStack(spacing: 10) {
-                    Button { showImporter = true } label: {
+                    Button { actions.importFile() } label: {
                         Label("导入文件", systemImage: "doc.badge.plus")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                             .padding(.horizontal, 14).frame(height: 44)
                             .background(MP.gradient).clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    Button { showURLAlert = true } label: {
+                    Button { actions.importURL() } label: {
                         Label("粘贴链接", systemImage: "link.badge.plus")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                             .padding(.horizontal, 14).frame(height: 44)
@@ -201,37 +197,6 @@ struct OnboardingCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
             .stroke(MP.pink.opacity(0.35), lineWidth: 1))
-        .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [.data, .plainText]) { result in
-            if case .success(let url) = result {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                if let text = try? String(contentsOf: url, encoding: .utf8) {
-                    validate(text)
-                } else {
-                    player.showToast("读不了这个文件，确认是 .js 文本文件")
-                }
-            }
-        }
-        .alert("从链接导入", isPresented: $showURLAlert) {
-            TextField("https://…/source.js", text: $urlText)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("下载") { Task { await download() } }
-            Button("取消", role: .cancel) {}
-        }
-        .alert("确认导入这个音源？", isPresented: Binding(
-            get: { pendingScript != nil },
-            set: { if !$0 { pendingScript = nil } })
-        ) {
-            Button("导入并启用") { confirmImport() }
-            Button("取消", role: .cancel) { pendingScript = nil }
-        } message: {
-            if let script = pendingScript {
-                let meta = SourceStore.parseMeta(script)
-                let domains = SourceStore.extractDomains(script)
-                Text("\(meta.name) v\(meta.version)\n将访问：\(domains.isEmpty ? "（代码里没写死域名）" : domains.joined(separator: "、"))\n只导入你信任来源的 JS。")
-            }
         }
     }
 
@@ -248,39 +213,4 @@ struct OnboardingCard: View {
         }
     }
 
-    private func validate(_ text: String) {
-        if SourceStore.looksLikeSource(text) {
-            pendingScript = text
-        } else {
-            player.showToast("这不像音源 JS：没找到 LX 或 search/playUrl，请确认文件")
-        }
-    }
-
-    private func download() async {
-        guard let url = URL(string: urlText.trimmingCharacters(in: .whitespaces)) else {
-            player.showToast("链接无效，粘贴完整的 https 链接")
-            return
-        }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            guard let text = String(data: data, encoding: .utf8) else {
-                player.showToast("下载到的不是文本 JS")
-                return
-            }
-            validate(text)
-        } catch {
-            player.showToast("下载失败：\(error.localizedDescription)")
-        }
-    }
-
-    private func confirmImport() {
-        guard let script = pendingScript else { return }
-        pendingScript = nil
-        do {
-            let plugin = try store.addPlugin(script: script)
-            player.showToast("已导入「\(plugin.name)」，去搜歌吧")
-        } catch {
-            player.showToast("导入失败：\(error.localizedDescription)")
-        }
-    }
 }

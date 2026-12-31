@@ -6,6 +6,10 @@ final class SourceStore: ObservableObject {
     @Published var favorites: [Song] = []
     @Published var history: [Song] = []
     @Published var playlists: [Playlist] = []
+    /// 搜索历史关键词（最近在前，最多 20 条）
+    @Published var searchHistory: [String] = []
+    /// 软删除待清理的音源（撤销窗口内保留脚本文件，过期才真删）
+    private var pendingPurge: [String: Task<Void, Never>] = [:]
     /// 音源健康统计（plugin.id -> stats），持久化 health.json
     @Published var healthStats: [String: SourceHealthStats] = [:]
     /// 启动时解码失败的集合名（中文），界面提示用户；这些集合禁止回写（S1）
@@ -61,6 +65,9 @@ final class SourceStore: ObservableObject {
         loadCollection<[String: SourceHealthStats]>("health.json", label: "音源健康统计") {
             (v: [String: SourceHealthStats]) in healthStats = v
         }
+        loadCollection<[String]>("search-history.json", label: "搜索历史") {
+            (v: [String]) in searchHistory = v
+        }
     }
 
     /// 原子写单个集合；该集合启动时解码失败则跳过，保住原件（S1）。
@@ -79,6 +86,7 @@ final class SourceStore: ObservableObject {
         saveCollection("favorites.json", favorites)
         saveCollection("history.json", history)
         saveCollection("playlists.json", playlists)
+        saveCollection("search-history.json", searchHistory)
     }
 
     func saveHealth() {
@@ -183,6 +191,39 @@ final class SourceStore: ObservableObject {
         save()
     }
 
+    /// 软删除音源：先从列表移除，脚本文件与健康统计保留 6 秒撤销窗口，
+    /// 过期未撤销才真删文件。返回撤销闭包（恢复到原位置）。
+    @discardableResult
+    func removePluginWithUndo(_ plugin: SourcePlugin) -> () -> Void {
+        let originalIndex = plugins.firstIndex(where: { $0.id == plugin.id }) ?? plugins.count
+        plugins.removeAll { $0.id == plugin.id }
+        runtimes.removeValue(forKey: plugin.id)
+        save()
+        pendingPurge[plugin.id]?.cancel()
+        pendingPurge[plugin.id] = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled else { return }
+            pendingPurge.removeValue(forKey: plugin.id)
+            // 撤销窗口已过且仍未恢复：真删文件与统计
+            if !plugins.contains(where: { $0.id == plugin.id }) {
+                healthStats.removeValue(forKey: plugin.id)
+                saveHealth()
+                try? FileManager.default.removeItem(
+                    at: scriptsDir.appendingPathComponent(plugin.id + ".js"))
+                try? FileManager.default.removeItem(
+                    at: scriptsDir.appendingPathComponent(plugin.id + ".storage.json"))
+            }
+        }
+        return { [weak self] in
+            guard let self else { return }
+            self.pendingPurge[plugin.id]?.cancel()
+            self.pendingPurge.removeValue(forKey: plugin.id)
+            guard !self.plugins.contains(where: { $0.id == plugin.id }) else { return }
+            self.plugins.insert(plugin, at: min(originalIndex, self.plugins.count))
+            self.save()
+        }
+    }
+
     func setEnabled(_ plugin: SourcePlugin, _ on: Bool) {
         if let i = plugins.firstIndex(where: { $0.id == plugin.id }) {
             plugins[i].enabled = on
@@ -260,6 +301,71 @@ final class SourceStore: ObservableObject {
         if history.count > 200 { history = Array(history.prefix(200)) }
         save()
     }
+
+    // MARK: - 收藏 / 历史批量管理
+
+    enum LibraryKind { case favorites, history }
+
+    func songs(for kind: LibraryKind) -> [Song] {
+        kind == .favorites ? favorites : history
+    }
+
+    /// 批量删除，返回删除前快照（撤销时整表恢复）
+    @discardableResult
+    func removeSongs(_ keys: Set<String>, from kind: LibraryKind) -> [Song] {
+        let snapshot = songs(for: kind)
+        switch kind {
+        case .favorites: favorites.removeAll { keys.contains($0.uniqueKey) }
+        case .history: history.removeAll { keys.contains($0.uniqueKey) }
+        }
+        save()
+        return snapshot
+    }
+
+    @discardableResult
+    func clearSongs(from kind: LibraryKind) -> [Song] {
+        let snapshot = songs(for: kind)
+        switch kind {
+        case .favorites: favorites = []
+        case .history: history = []
+        }
+        save()
+        return snapshot
+    }
+
+    func restoreSongs(_ snapshot: [Song], to kind: LibraryKind) {
+        switch kind {
+        case .favorites: favorites = snapshot
+        case .history: history = snapshot
+        }
+        save()
+    }
+
+    // MARK: - 搜索历史
+
+    func addSearchKeyword(_ keyword: String) {
+        let kw = keyword.trimmingCharacters(in: .whitespaces)
+        guard !kw.isEmpty else { return }
+        searchHistory.removeAll { $0 == kw }
+        searchHistory.insert(kw, at: 0)
+        if searchHistory.count > 20 {
+            searchHistory = Array(searchHistory.prefix(20))
+        }
+        save()
+    }
+
+    @discardableResult
+    func clearSearchHistory() -> [String] {
+        let snapshot = searchHistory
+        searchHistory = []
+        save()
+        return snapshot
+    }
+
+    func restoreSearchHistory(_ snapshot: [String]) {
+        searchHistory = snapshot
+        save()
+    }
 }
 
 // MARK: - 歌单
@@ -293,6 +399,40 @@ extension SourceStore {
     func deletePlaylist(_ playlist: Playlist) {
         playlists.removeAll { $0.id == playlist.id }
         save()
+    }
+
+    /// 删除歌单并返回撤销闭包（恢复到原位置，歌曲完整保留）
+    @discardableResult
+    func deletePlaylistWithUndo(_ playlist: Playlist) -> () -> Void {
+        let originalIndex = playlists.firstIndex(where: { $0.id == playlist.id })
+            ?? playlists.count
+        deletePlaylist(playlist)
+        return { [weak self] in
+            guard let self,
+                  !self.playlists.contains(where: { $0.id == playlist.id })
+            else { return }
+            self.playlists.insert(playlist,
+                                  at: min(originalIndex, self.playlists.count))
+            self.save()
+        }
+    }
+
+    /// 从歌单批量移除歌曲，返回撤销闭包（整表歌曲恢复）
+    @discardableResult
+    func removeSongsWithUndo(_ songs: [Song], from playlist: Playlist) -> () -> Void {
+        let snapshot = self.playlist(id: playlist.id)?.songs ?? playlist.songs
+        let keys = Set(songs.map { $0.uniqueKey })
+        if let i = playlists.firstIndex(where: { $0.id == playlist.id }) {
+            playlists[i].songs.removeAll { keys.contains($0.uniqueKey) }
+            save()
+        }
+        return { [weak self] in
+            guard let self,
+                  let i = self.playlists.firstIndex(where: { $0.id == playlist.id })
+            else { return }
+            self.playlists[i].songs = snapshot
+            self.save()
+        }
     }
 
     /// 加入歌单，已存在返回 false（不重复加）

@@ -88,13 +88,8 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showPlayer) { PlayerView().presentationDetents([.large]) }
-        .overlay(alignment: .bottom) {
-            if let toast = player.toast {
-                ToastView(text: toast)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, player.current != nil ? 150 : 90)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        .overlay {
+            ToastOverlay(bottomPadding: player.current != nil ? 150 : 90)
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: player.toast)
         .preferredColorScheme(.dark)
@@ -638,6 +633,43 @@ struct SearchView: View {
 
     private var hotSection: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if !store.searchHistory.isEmpty {
+                HStack(spacing: 7) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .foregroundStyle(MP.pink)
+                    Text("搜索历史").font(.headline)
+                    Spacer()
+                    Button("清空") {
+                        let snapshot = store.clearSearchHistory()
+                        player.showToast("搜索历史已清空", actionLabel: "撤销") {
+                            store.restoreSearchHistory(snapshot)
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(store.searchHistory, id: \.self) { word in
+                            Button {
+                                keyword = word
+                                Task { await search() }
+                            } label: {
+                                Text(word)
+                                    .font(.subheadline).foregroundStyle(.primary)
+                                    .padding(.horizontal, 16).frame(height: 44)
+                                    .background(MP.pink.opacity(0.14))
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(
+                                        MP.pink.opacity(0.3), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
             HStack(spacing: 7) {
                 Image(systemName: "flame.fill").foregroundStyle(MP.gold)
                 Text("热门搜索").font(.headline)
@@ -735,6 +767,7 @@ struct SearchView: View {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
         fieldFocused = false
+        store.addSearchKeyword(kw)
         results = []
         errors = []
         searching = true
@@ -750,15 +783,11 @@ struct SearchView: View {
 
 struct SourcesView: View {
     @EnvironmentObject var store: SourceStore
-    @State private var showImporter = false
-    @State private var showURLAlert = false
-    @State private var urlText = ""
-    @State private var pendingScript: String?
-    @State private var importError: String?
-    @State private var deleteTarget: SourcePlugin?
+    @EnvironmentObject var player: Player
 
     var body: some View {
         NavigationStack {
+            SourceImportHost { actions in
             List {
                 Section {
                     if store.plugins.isEmpty {
@@ -809,8 +838,13 @@ struct SourcesView: View {
                         .listRowBackground(MP.card)
                     }
                     .onDelete { offsets in
-                        // 删除音源不可恢复，先确认，防左滑误删
-                        if let i = offsets.first { deleteTarget = store.plugins[i] }
+                        // 左滑删除 + 5 秒撤销（脚本文件撤销窗口内保留）
+                        if let i = offsets.first {
+                            let plugin = store.plugins[i]
+                            let undo = store.removePluginWithUndo(plugin)
+                            player.showToast("已删除音源「\(plugin.name)」",
+                                             actionLabel: "撤销", action: undo)
+                        }
                     }
                 } header: {
                     Text("已导入音源（点健康状态看诊断，左滑删除）")
@@ -818,12 +852,12 @@ struct SourcesView: View {
                     Text("音源 JS 在沙箱里运行，只能访问导入时确认过的域名，拿不到你的照片、通讯录和其他音源的数据。")
                 }
                 Section {
-                    Button { showImporter = true } label: {
+                    Button { actions.importFile() } label: {
                         Label("从文件导入 JS", systemImage: "doc.badge.plus")
                             .foregroundStyle(MP.pink)
                     }
                     .listRowBackground(MP.card)
-                    Button { showURLAlert = true } label: {
+                    Button { actions.importURL() } label: {
                         Label("从链接导入 JS", systemImage: "link.badge.plus")
                             .foregroundStyle(MP.pink)
                     }
@@ -835,63 +869,7 @@ struct SourcesView: View {
             .frame(maxWidth: .infinity)
             .background(MP.bg.ignoresSafeArea())
             .navigationTitle("音源")
-            .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: [.data, .plainText]) { result in
-                if case .success(let url) = result {
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                    if let text = try? String(contentsOf: url, encoding: .utf8) {
-                        if SourceStore.looksLikeSource(text) {
-                            pendingScript = text
-                        } else {
-                            importError = "这不像音源 JS：没找到 LX 或 search/playUrl，请确认选的是音源文件"
-                        }
-                    } else {
-                        importError = "读不了这个文件，确认是 .js 文本文件"
-                    }
-                }
             }
-            .alert("从链接导入", isPresented: $showURLAlert) {
-                TextField("https://…/source.js", text: $urlText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("下载") { Task { await download() } }
-                Button("取消", role: .cancel) {}
-            }
-            .alert("确认导入这个音源？", isPresented: Binding(
-                get: { pendingScript != nil },
-                set: { if !$0 { pendingScript = nil } })
-            ) {
-                Button("导入并启用") { confirmImport() }
-                Button("取消", role: .cancel) { pendingScript = nil }
-            } message: {
-                if let script = pendingScript {
-                    let meta = SourceStore.parseMeta(script)
-                    let domains = SourceStore.extractDomains(script)
-                    let typeLine = SourceStore.isLXScript(script)
-                        ? "类型：LX 音源（搜索走网易云/酷我，取链走这个 JS）\n" : ""
-                    Text("\(meta.name) v\(meta.version)\n\(typeLine)将访问：\(domains.isEmpty ? "（代码里没写死域名）" : domains.joined(separator: "、"))\n只导入你信任来源的 JS。")
-                }
-            }
-            .confirmationDialog("删除音源「\(deleteTarget?.name ?? "")」？",
-                                isPresented: Binding(
-                                    get: { deleteTarget != nil },
-                                    set: { if !$0 { deleteTarget = nil } }),
-                                titleVisibility: .visible) {
-                Button("删除", role: .destructive) {
-                    if let target = deleteTarget { store.removePlugin(target) }
-                    deleteTarget = nil
-                }
-                Button("取消", role: .cancel) { deleteTarget = nil }
-            } message: {
-                Text("删除后要重新导入才能用，收藏和歌单不受影响。")
-            }
-            .alert("导入失败", isPresented: Binding(
-                get: { importError != nil },
-                set: { if !$0 { importError = nil } })
-            ) {
-                Button("好", role: .cancel) {}
-            } message: { Text(importError ?? "") }
         }
     }
 
@@ -902,34 +880,6 @@ struct SourcesView: View {
             .clipShape(Capsule())
     }
 
-    private func download() async {
-        guard let url = URL(string: urlText.trimmingCharacters(in: .whitespaces)) else {
-            importError = "链接无效"; return
-        }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            guard let text = String(data: data, encoding: .utf8) else {
-                importError = "下载到的不是文本 JS"; return
-            }
-            guard SourceStore.looksLikeSource(text) else {
-                importError = "链接下载到的不像音源 JS：没找到 LX 或 search/playUrl"
-                return
-            }
-            pendingScript = text
-        } catch {
-            importError = error.localizedDescription
-        }
-    }
-
-    private func confirmImport() {
-        guard let script = pendingScript else { return }
-        pendingScript = nil
-        do {
-            _ = try store.addPlugin(script: script)
-        } catch {
-            importError = error.localizedDescription
-        }
-    }
 }
 
 // MARK: - 我的（收藏 + 历史）
@@ -943,7 +893,10 @@ struct LibraryView: View {
     @State private var showImport = false
     @State private var renameTarget: Playlist?
     @State private var renameText = ""
-    @State private var deleteTarget: Playlist?
+    /// 收藏/历史批量管理：正在管理的分区 + 已选歌曲
+    @State private var managingKind: SourceStore.LibraryKind?
+    @State private var selectedKeys: Set<String> = []
+    @State private var clearKind: SourceStore.LibraryKind?
 
     var body: some View {
         NavigationStack {
@@ -953,11 +906,11 @@ struct LibraryView: View {
                     playlistsSection
                     if !store.favorites.isEmpty {
                         librarySection(title: "我喜欢", icon: "heart.fill",
-                                       songs: store.favorites)
+                                       kind: .favorites, songs: store.favorites)
                     }
                     if !store.history.isEmpty {
                         librarySection(title: "最近播放", icon: "clock.arrow.circlepath",
-                                       songs: store.history)
+                                       kind: .history, songs: store.history)
                     }
                     if store.favorites.isEmpty && store.history.isEmpty
                         && store.playlists.isEmpty {
@@ -999,18 +952,28 @@ struct LibraryView: View {
                 }
                 Button("取消", role: .cancel) { newPlaylistName = "" }
             }
-            .confirmationDialog("删除歌单「\(deleteTarget?.name ?? "")」？",
-                                isPresented: Binding(
-                                    get: { deleteTarget != nil },
-                                    set: { if !$0 { deleteTarget = nil } }),
-                                titleVisibility: .visible) {
-                Button("删除", role: .destructive) {
-                    if let target = deleteTarget { store.deletePlaylist(target) }
-                    deleteTarget = nil
+            .confirmationDialog(
+                clearKind == .favorites ? "清空全部收藏？" : "清空播放历史？",
+                isPresented: Binding(
+                    get: { clearKind != nil },
+                    set: { if !$0 { clearKind = nil } }),
+                titleVisibility: .visible) {
+                Button("清空", role: .destructive) {
+                    if let kind = clearKind {
+                        let snapshot = store.clearSongs(from: kind)
+                        managingKind = nil
+                        selectedKeys = []
+                        player.showToast(
+                            kind == .favorites ? "收藏已清空" : "播放历史已清空",
+                            actionLabel: "撤销") {
+                            store.restoreSongs(snapshot, to: kind)
+                        }
+                    }
+                    clearKind = nil
                 }
-                Button("取消", role: .cancel) { deleteTarget = nil }
+                Button("取消", role: .cancel) { clearKind = nil }
             } message: {
-                Text("只删歌单，歌曲和收藏不受影响。")
+                Text("清空后 5 秒内可撤销。")
             }
             .alert("重命名歌单", isPresented: Binding(
                 get: { renameTarget != nil },
@@ -1102,7 +1065,9 @@ struct LibraryView: View {
                         .listRowBackground(MP.card)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
-                                deleteTarget = playlist
+                                let undo = store.deletePlaylistWithUndo(playlist)
+                                player.showToast("已删除歌单「\(playlist.name)」",
+                                                 actionLabel: "撤销", action: undo)
                             } label: {
                                 Label("删除", systemImage: "trash")
                             }
@@ -1145,6 +1110,19 @@ struct LibraryView: View {
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
             Spacer()
+            NavigationLink {
+                SettingsView()
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 19))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(Circle())
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("设置")
         }
         .padding(16)
         .background(MP.card)
@@ -1153,19 +1131,83 @@ struct LibraryView: View {
             .stroke(MP.cardStroke, lineWidth: 1))
     }
 
-    private func librarySection(title: String, icon: String, songs: [Song]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func librarySection(title: String, icon: String,
+                                kind: SourceStore.LibraryKind,
+                                songs: [Song]) -> some View {
+        let managing = managingKind == kind
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: icon).foregroundStyle(MP.pink)
                 Text(title).font(.title3.weight(.bold))
                 Text("\(songs.count)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if managing {
+                    Button(selectedKeys.count == songs.count ? "取消全选" : "全选") {
+                        selectedKeys = selectedKeys.count == songs.count
+                            ? [] : Set(songs.map { $0.uniqueKey })
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
+                    .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    Button("完成") {
+                        managingKind = nil
+                        selectedKeys = []
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                } else {
+                    Button("管理") {
+                        managingKind = kind
+                        selectedKeys = []
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(MP.pink)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    Button("清空") { clearKind = kind }
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                }
             }
             VStack(spacing: 2) {
                 ForEach(songs) { song in
-                    Button { player.play(song: song, in: songs) } label: {
-                        SongRow(song: song)
+                    if managing {
+                        Button {
+                            if selectedKeys.contains(song.uniqueKey) {
+                                selectedKeys.remove(song.uniqueKey)
+                            } else {
+                                selectedKeys.insert(song.uniqueKey)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: selectedKeys.contains(song.uniqueKey)
+                                      ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(selectedKeys.contains(song.uniqueKey)
+                                                     ? MP.pink : .secondary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                                CoverThumb(cover: song.cover, size: 44, corner: 8)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(song.title).lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Text(song.artist)
+                                        .font(.caption).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.tail)
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button { player.play(song: song, in: songs) } label: {
+                            SongRow(song: song)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 12)
@@ -1174,6 +1216,28 @@ struct LibraryView: View {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(MP.cardStroke, lineWidth: 1))
+            if managing {
+                Button {
+                    let snapshot = store.removeSongs(selectedKeys, from: kind)
+                    let count = selectedKeys.count
+                    selectedKeys = []
+                    if store.songs(for: kind).isEmpty { managingKind = nil }
+                    player.showToast("已删除 \(count) 首", actionLabel: "撤销") {
+                        store.restoreSongs(snapshot, to: kind)
+                    }
+                } label: {
+                    Text(selectedKeys.isEmpty
+                         ? "选择要删除的歌曲"
+                         : "删除所选 \(selectedKeys.count) 首")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 46)
+                        .background(selectedKeys.isEmpty
+                                    ? Color.white.opacity(0.12) : Color.red.opacity(0.85))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedKeys.isEmpty)
+            }
         }
     }
 }
@@ -1183,6 +1247,7 @@ struct LibraryView: View {
 struct MiniPlayer: View {
     @EnvironmentObject var player: Player
     let onTap: () -> Void
+    @State private var showQueue = false
 
     var body: some View {
         if let song = player.current {
@@ -1196,6 +1261,14 @@ struct MiniPlayer: View {
                             .truncationMode(.tail).minimumScaleFactor(0.85)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { showQueue = true } label: {
+                        Image(systemName: "list.bullet")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("播放队列")
                     Button { player.toggle() } label: {
                         ZStack {
                             Circle().fill(MP.gradient).frame(width: 38, height: 38)
@@ -1234,6 +1307,7 @@ struct MiniPlayer: View {
                 .stroke(MP.cardStroke, lineWidth: 1))
             .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
             .onTapGesture { onTap() }
+            .sheet(isPresented: $showQueue) { QueueView() }
         }
     }
 
