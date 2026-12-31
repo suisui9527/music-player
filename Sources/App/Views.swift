@@ -245,6 +245,9 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     header
                     searchBar
+                    if store.enabledPlugins.isEmpty {
+                        OnboardingCard()
+                    }
                     shortcuts
                     if recommended.count >= 3 {
                         section(title: "为你推荐", icon: "sparkles",
@@ -262,7 +265,8 @@ struct HomeView: View {
                                 songs: Array(store.favorites.prefix(8)),
                                 playList: store.favorites)
                     }
-                    if store.history.isEmpty && store.favorites.isEmpty {
+                    if store.history.isEmpty && store.favorites.isEmpty
+                        && !store.enabledPlugins.isEmpty {
                         emptyState
                     }
                     aboutCard
@@ -536,7 +540,9 @@ struct SearchView: View {
         NavigationStack {
             VStack(spacing: 14) {
                 searchField
-                if !searched {
+                if store.enabledPlugins.isEmpty {
+                    OnboardingCard()
+                } else if !searched {
                     hotSection
                 }
                 content
@@ -716,6 +722,11 @@ struct SourcesView: View {
                                 Text("平台：\(codes.map { PlatformSearch.platformName($0) }.joined(separator: "、"))（搜索已接：网易云、酷我）")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
+                            NavigationLink {
+                                SourceDiagnosticsView(plugin: plugin)
+                            } label: {
+                                SourceHealthLine(stats: store.health(for: plugin))
+                            }
                         }
                         .padding(.vertical, 4)
                         .listRowBackground(MP.card)
@@ -724,7 +735,7 @@ struct SourcesView: View {
                         for i in offsets { store.removePlugin(store.plugins[i]) }
                     }
                 } header: {
-                    Text("已导入音源（左滑删除）")
+                    Text("已导入音源（点健康状态看诊断，左滑删除）")
                 } footer: {
                     Text("音源 JS 在沙箱里运行，只能访问导入时确认过的域名，拿不到你的照片、通讯录和其他音源的数据。")
                 }
@@ -752,7 +763,11 @@ struct SourcesView: View {
                     let accessed = url.startAccessingSecurityScopedResource()
                     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                     if let text = try? String(contentsOf: url, encoding: .utf8) {
-                        pendingScript = text
+                        if SourceStore.looksLikeSource(text) {
+                            pendingScript = text
+                        } else {
+                            importError = "这不像音源 JS：没找到 LX 或 search/playUrl，请确认选的是音源文件"
+                        }
                     } else {
                         importError = "读不了这个文件，确认是 .js 文本文件"
                     }
@@ -804,6 +819,10 @@ struct SourcesView: View {
             let (data, _) = try await URLSession.shared.data(from: url)
             guard let text = String(data: data, encoding: .utf8) else {
                 importError = "下载到的不是文本 JS"; return
+            }
+            guard SourceStore.looksLikeSource(text) else {
+                importError = "链接下载到的不像音源 JS：没找到 LX 或 search/playUrl"
+                return
             }
             pendingScript = text
         } catch {

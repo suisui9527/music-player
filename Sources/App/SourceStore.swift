@@ -6,6 +6,8 @@ final class SourceStore: ObservableObject {
     @Published var favorites: [Song] = []
     @Published var history: [Song] = []
     @Published var playlists: [Playlist] = []
+    /// 音源健康统计（plugin.id -> stats），持久化 health.json
+    @Published var healthStats: [String: SourceHealthStats] = [:]
     private var runtimes: [String: SourceRuntime] = [:]
 
     private var baseDir: URL {
@@ -37,6 +39,8 @@ final class SourceStore: ObservableObject {
            let v = try? dec.decode([Song].self, from: d) { history = v }
         if let d = try? Data(contentsOf: baseDir.appendingPathComponent("playlists.json")),
            let v = try? dec.decode([Playlist].self, from: d) { playlists = v }
+        if let d = try? Data(contentsOf: baseDir.appendingPathComponent("health.json")),
+           let v = try? dec.decode([String: SourceHealthStats].self, from: d) { healthStats = v }
     }
 
     private func save() {
@@ -55,7 +59,22 @@ final class SourceStore: ObservableObject {
         }
     }
 
+    func saveHealth() {
+        if let d = try? JSONEncoder().encode(healthStats) {
+            try? d.write(to: baseDir.appendingPathComponent("health.json"), options: .atomic)
+        }
+    }
+
     // MARK: - 音源管理
+
+    /// 首次引导「体验演示」：示例音源在就启用，不在就重新装
+    func installOrEnableDemo() {
+        if let demo = plugins.first(where: { $0.isDemo }) {
+            setEnabled(demo, true)
+        } else {
+            installDemo()
+        }
+    }
 
     private func installDemo() {
         guard let url = Bundle.main.url(forResource: "demo-source", withExtension: "js"),
@@ -78,6 +97,11 @@ final class SourceStore: ObservableObject {
     /// LX Music 自定义音源格式检测
     static func isLXScript(_ script: String) -> Bool {
         script.contains("globalThis.lx") || script.contains("EVENT_NAMES")
+    }
+
+    /// 导入前粗检格式：LX 或自有格式任一特征都没有，大概率不是音源 JS
+    static func looksLikeSource(_ script: String) -> Bool {
+        isLXScript(script) || script.contains("search") && script.contains("playUrl")
     }
 
     /// 读取 JS 里的 name/version（简单正则，不执行代码）
@@ -130,6 +154,8 @@ final class SourceStore: ObservableObject {
     func removePlugin(_ plugin: SourcePlugin) {
         plugins.removeAll { $0.id == plugin.id }
         runtimes.removeValue(forKey: plugin.id)
+        healthStats.removeValue(forKey: plugin.id)
+        saveHealth()
         try? FileManager.default.removeItem(
             at: scriptsDir.appendingPathComponent(plugin.id + ".js"))
         try? FileManager.default.removeItem(
@@ -180,9 +206,13 @@ final class SourceStore: ObservableObject {
                 }
                 continue
             }
+            let start = Date()
             do {
                 songs += try await runtime.search(keyword: keyword)
+                recordHealth(pluginId: plugin.id, success: true,
+                             responseMs: Date().timeIntervalSince(start) * 1000)
             } catch {
+                recordHealth(pluginId: plugin.id, success: false, error: error)
                 errors.append("\(plugin.name)：\(error.localizedDescription)")
             }
         }

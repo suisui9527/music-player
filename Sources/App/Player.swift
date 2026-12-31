@@ -96,14 +96,18 @@ final class Player: ObservableObject {
         currentTime = 0
         duration = song.duration ?? 0
         lyrics = []
+        let resolveStart = Date()
         do {
             let (urlString, headers) = try await runtime.playURL(song: song, quality: quality)
             guard generation == loadGeneration else { return }
             try startPlayback(song: song, urlString: urlString, headers: headers,
                               store: store, runtime: runtime, generation: generation)
+            store.recordHealth(pluginId: plugin.id, success: true,
+                               responseMs: Date().timeIntervalSince(resolveStart) * 1000)
             failedKeys.remove(song.uniqueKey)
         } catch {
             guard generation == loadGeneration else { return }
+            store.recordHealth(pluginId: plugin.id, success: false, error: error)
             if !fallbackTried,
                await crossPlatformFallback(song: song, plugin: plugin, runtime: runtime,
                                            store: store, generation: generation) {
@@ -161,9 +165,11 @@ final class Player: ObservableObject {
             duration = match.duration ?? 0
             try startPlayback(song: match, urlString: urlString, headers: headers,
                               store: store, runtime: runtime, generation: generation)
+            store.recordHealth(pluginId: plugin.id, success: true)
             showToast("已切换到\(PlatformSearch.platformName(other))继续播放")
             return true
         } catch {
+            store.recordHealth(pluginId: plugin.id, success: false, error: error)
             failedKeys.insert(match.uniqueKey)
             return false
         }

@@ -263,6 +263,22 @@ final class SourceRuntime {
         return codes
     }
 
+    /// LX 音源 inited 声明的音质（各平台 qualitys 合并去重），诊断页展示
+    var lxQualities: [String] {
+        var qualities: [String] = []
+        queue.sync {
+            let json = context.evaluateScript("""
+            JSON.stringify(Object.values((globalThis.__lxInited && globalThis.__lxInited.sources) || {})
+              .flatMap(s => (s && s.qualitys) || []))
+            """)?.toString() ?? "[]"
+            if let data = json.data(using: .utf8),
+               let list = try? JSONDecoder().decode([String].self, from: data) {
+                for q in list where !qualities.contains(q) { qualities.append(q) }
+            }
+        }
+        return qualities
+    }
+
     func search(keyword: String, page: Int = 1) async throws -> [Song] {
         let args = try JSONSerialization.data(withJSONObject: [keyword, page])
         let json = try await call("search", argsJSON: String(data: args, encoding: .utf8) ?? "[]")
