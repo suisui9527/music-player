@@ -55,7 +55,6 @@ final class Player: ObservableObject {
                 if let d = self.avPlayer.currentItem?.duration.seconds, d.isFinite {
                     self.duration = d
                 }
-                if Int(self.currentTime) % 5 == 0 { self.saveQueue() }
                 self.updateNowPlayingTime()
             }
         }
@@ -65,23 +64,6 @@ final class Player: ObservableObject {
             Task { @MainActor in self?.handleEnded() }
         }
         setupRemoteCommands()
-        restoreQueue()
-    }
-
-    // Remember last queue + position (paused, never auto-play on launch)
-    private func saveQueue() {
-        guard !queue.isEmpty, let data = try? JSONEncoder().encode(queue) else { return }
-        UserDefaults.standard.set(data, forKey: "lastQueue")
-        UserDefaults.standard.set(index, forKey: "lastQueueIndex")
-        UserDefaults.standard.set(currentTime, forKey: "lastQueueTime")
-    }
-    private func restoreQueue() {
-        guard let data = UserDefaults.standard.data(forKey: "lastQueue"),
-              let q = try? JSONDecoder().decode([Song].self, from: data), !q.isEmpty else { return }
-        queue = q
-        index = min(max(UserDefaults.standard.integer(forKey: "lastQueueIndex"), 0), q.count - 1)
-        currentTime = UserDefaults.standard.double(forKey: "lastQueueTime")
-        duration = q[index].duration ?? 0
     }
 
     // MARK: - 播放控制
@@ -89,7 +71,6 @@ final class Player: ObservableObject {
     func play(song: Song, in list: [Song]) {
         queue = list
         index = list.firstIndex(where: { $0.uniqueKey == song.uniqueKey }) ?? 0
-        currentTime = 0; saveQueue()
         Task { await loadCurrent() }
     }
 
