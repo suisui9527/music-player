@@ -14,6 +14,10 @@ struct PlayerView: View {
     /// 上下滑/左右滑切歌的视觉反馈位移
     @State private var swipeOffset: CGSize = .zero
     @State private var swipeOpacity: Double = 1
+    /// 首次打开播放页的手势提示（只出现一次，消失即永久不再显示）
+    @AppStorage("swipeHintShown") private var swipeHintShown = false
+    @State private var showSwipeHint = false
+    @State private var hintPulse = false
 
     private var theme: LyricTheme { LyricTheme(rawValue: themeRaw) ?? .vivid }
 
@@ -49,10 +53,23 @@ struct PlayerView: View {
                 } else {
                     portraitLayout(width: w, height: h)
                 }
+                if showSwipeHint {
+                    swipeHint
+                        .transition(.opacity)
+                }
             }
             .frame(width: w, height: h)
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            // 首次打开播放页才提示；Mock 截图模式不显示，保证截图干净
+            guard !swipeHintShown, MockSeed.mode == nil else { return }
+            withAnimation(.easeInOut(duration: 0.5)) { showSwipeHint = true }
+            hintPulse = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+                dismissSwipeHint()
+            }
+        }
         .task(id: player.current?.cover ?? "") {
             // 封面真取色：后台提取，就绪后 0.45s 平滑过渡；无封面回退哈希配色
             let cover = player.current?.cover
@@ -85,7 +102,7 @@ struct PlayerView: View {
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
+            .onTapGesture { dismissSwipeHint(); withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
             .offset(swipeOffset)
             .opacity(swipeOpacity)
             .gesture(swipeGesture)
@@ -110,7 +127,7 @@ struct PlayerView: View {
         return HStack(spacing: 28) {
             discArea(diameter: disc, expand: false)
                 .contentShape(Rectangle())
-                .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
+                .onTapGesture { dismissSwipeHint(); withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
                 .offset(swipeOffset)
                 .opacity(swipeOpacity)
                 .gesture(swipeGesture)
@@ -121,7 +138,7 @@ struct PlayerView: View {
                     lyricsArea(width: w * 0.5)
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
-                        .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = false } }
+                        .onTapGesture { dismissSwipeHint(); withAnimation(.easeInOut(duration: 0.3)) { showLyrics = false } }
                         .offset(swipeOffset)
                         .opacity(swipeOpacity)
                         .gesture(swipeGesture)
@@ -147,11 +164,43 @@ struct PlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+
+    // MARK: - 首次手势提示（Apple 式 coach mark：呼吸箭头 + 玻璃胶囊，不挡操作）
+
+    private var swipeHint: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "chevron.up")
+                .font(.system(size: 22, weight: .semibold))
+                .offset(y: hintPulse ? -7 : 0)
+                .opacity(hintPulse ? 0.45 : 0.9)
+            Text("上下滑切歌")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            Image(systemName: "chevron.down")
+                .font(.system(size: 22, weight: .semibold))
+                .offset(y: hintPulse ? 7 : 0)
+                .opacity(hintPulse ? 0.45 : 0.9)
+        }
+        .foregroundStyle(.white.opacity(0.85))
+        .shadow(color: .black.opacity(0.35), radius: 8)
+        .animation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: hintPulse)
+        .allowsHitTesting(false)
+    }
+
+    private func dismissSwipeHint() {
+        guard showSwipeHint else { return }
+        swipeHintShown = true
+        withAnimation(.easeOut(duration: 0.4)) { showSwipeHint = false }
+    }
+
     // MARK: - 上下滑切歌（汽水式：上滑下一曲，下滑上一曲，左右滑同理）
 
     private var swipeGesture: some Gesture {
         DragGesture(minimumDistance: 24)
             .onChanged { value in
+                if showSwipeHint { dismissSwipeHint() }
                 let t = value.translation
                 // 只跟随主导方向，位移阻尼 0.45 并封顶，避免画面被拖飞
                 if abs(t.height) >= abs(t.width) {

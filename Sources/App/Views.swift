@@ -439,6 +439,8 @@ private var aboutCard: some View {
             }
             Text("github.com/suisui9527/music-player")
                 .font(.caption).foregroundStyle(.secondary)
+            Text("小技巧：播放页上下滑切歌，点唱片看歌词")
+                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
         .background(MP.card)
