@@ -321,7 +321,7 @@ struct PlayerView: View {
                         colors: [.white, palette[0], palette[1]],
                         startPoint: .leading, endPoint: .trailing))
                     : AnyShapeStyle(Color.white.opacity(0.32)))
-                .shadow(color: bright ? palette[0].opacity(0.6) : .clear, radius: 10)
+
                 .lineLimit(1).minimumScaleFactor(0.7)
         case .classic:
             Text(text)
@@ -453,7 +453,7 @@ struct PlayerView: View {
                         colors: [.white, palette[0], palette[1]],
                         startPoint: .leading, endPoint: .trailing))
                     : AnyShapeStyle(Color.white.opacity(0.3)))
-                .shadow(color: bright ? palette[0].opacity(0.65) : .clear, radius: 18)
+
                 .multilineTextAlignment(.center)
                 .lineSpacing(6)
         case .classic:
