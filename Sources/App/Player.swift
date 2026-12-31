@@ -8,6 +8,8 @@ final class Player: ObservableObject {
     @Published var queue: [Song] = []
     @Published var index: Int = -1
     @Published var isPlaying = false
+    /// 切歌解析播放地址期间为 true；画面（唱臂/旋转/播放键）按 visualPlaying 显示，不闪烁
+    @Published var isLoading = false
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
     @Published var lyrics: [LyricLine] = []
@@ -24,6 +26,9 @@ final class Player: ObservableObject {
         queue.indices.contains(index) ? queue[index] : nil
     }
 
+    /// 视觉播放状态：加载新歌期间保持“播放中”外观，真正暂停才停
+    var visualPlaying: Bool { isPlaying || isLoading }
+
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -31,7 +36,7 @@ final class Player: ObservableObject {
             forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
         ) { [weak self] time in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !self.isLoading else { return }
                 self.currentTime = time.seconds.isFinite ? time.seconds : 0
                 if let d = self.avPlayer.currentItem?.duration.seconds, d.isFinite {
                     self.duration = d
@@ -55,13 +60,22 @@ final class Player: ObservableObject {
         Task { await loadCurrent() }
     }
 
+    private var loadGeneration = 0
+
     private func loadCurrent() async {
         guard let song = current, let store,
               let plugin = store.plugins.first(where: { $0.id == song.sourceId }),
               let runtime = store.runtime(for: plugin) else {
             errorMessage = "音源不存在或已被删除"
+            isLoading = false
             return
         }
+        loadGeneration += 1
+        let generation = loadGeneration
+        isLoading = true
+        // 进度立刻归零并用新歌时长占位，避免旧歌时间继续走、加载完再跳
+        currentTime = 0
+        duration = song.duration ?? 0
         lyrics = []
         do {
             let (urlString, headers) = try await runtime.playURL(song: song, quality: quality)
@@ -71,23 +85,28 @@ final class Player: ObservableObject {
             let asset = AVURLAsset(url: url, options: [
                 "AVURLAssetHTTPHeaderFieldsKey": headers
             ])
+            guard generation == loadGeneration else { return }
             avPlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
             avPlayer.play()
             isPlaying = true
+            isLoading = false
             currentTime = 0
             duration = song.duration ?? 0
             store.addHistory(song)
             updateNowPlaying(song: song)
-            if let lrc = await runtime.lyric(song: song) {
+            if let lrc = await runtime.lyric(song: song), generation == loadGeneration {
                 lyrics = LRCParser.parse(lrc)
             }
         } catch {
+            guard generation == loadGeneration else { return }
             errorMessage = "\(song.title)：\(error.localizedDescription)"
             isPlaying = false
+            isLoading = false
         }
     }
 
     func toggle() {
+        if isLoading { return }
         if isPlaying { avPlayer.pause() } else { avPlayer.play() }
         isPlaying.toggle()
         updateNowPlayingTime()

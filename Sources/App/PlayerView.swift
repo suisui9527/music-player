@@ -114,9 +114,7 @@ struct PlayerView: View {
     private var blurredBackground: some View {
         ZStack {
             MP.bg.ignoresSafeArea()
-            AsyncImage(url: player.current?.cover.flatMap(URL.init)) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
+            CachedCover(cover: player.current?.cover) {
                 Color.clear
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -137,6 +135,8 @@ struct PlayerView: View {
                 .ignoresSafeArea()
             }
         }
+        // 配色随歌曲平滑过渡，不瞬间跳变（只动画颜色/透明度，不动布局）
+        .animation(.easeInOut(duration: 0.45), value: player.current?.uniqueKey)
     }
 
     // MARK: - 顶栏
@@ -155,10 +155,13 @@ struct PlayerView: View {
             VStack(spacing: 2) {
                 Text(player.current?.title ?? "")
                     .font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(height: 22)
                 Text(player.current?.artist ?? "")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .minimumScaleFactor(0.8)
+                    .frame(height: 16)
             }
+            .frame(height: 40)
             Spacer()
             Color.clear.frame(width: 36, height: 36)
         }
@@ -168,7 +171,7 @@ struct PlayerView: View {
 
     private func discArea(diameter: CGFloat, expand: Bool = true) -> some View {
         ZStack(alignment: .topTrailing) {
-            VinylDisc(cover: player.current?.cover, isPlaying: player.isPlaying,
+            VinylDisc(cover: player.current?.cover, isPlaying: player.visualPlaying,
                       accent: palette[0], diameter: diameter)
                 .frame(width: diameter, height: diameter)
             tonearm(scale: diameter / 262)
@@ -195,8 +198,8 @@ struct PlayerView: View {
                 .offset(y: 124)
         }
         .scaleEffect(scale, anchor: .top)
-        .rotationEffect(.degrees(player.isPlaying ? 14 : -4), anchor: .top)
-        .animation(.easeInOut(duration: 0.7), value: player.isPlaying)
+        .rotationEffect(.degrees(player.visualPlaying ? 14 : -4), anchor: .top)
+        .animation(.easeInOut(duration: 0.7), value: player.visualPlaying)
     }
 
     @ViewBuilder
@@ -339,6 +342,7 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
         }
+        .frame(height: 34)
         .padding(.bottom, 8)
     }
 
@@ -362,7 +366,9 @@ struct PlayerView: View {
                 Text(formatTime(player.duration))
             }
             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            .frame(height: 16)
         }
+        .frame(height: 52)
     }
 
     private func controls(compact: Bool) -> some View {
@@ -384,10 +390,10 @@ struct PlayerView: View {
                     Circle().fill(MP.gradient)
                         .frame(width: compact ? 62 : 74, height: compact ? 62 : 74)
                         .shadow(color: MP.pink.opacity(0.55), radius: 20, y: 6)
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    Image(systemName: player.visualPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: compact ? 25 : 30, weight: .bold))
                         .foregroundStyle(.white)
-                        .offset(x: player.isPlaying ? 0 : 2)
+                        .offset(x: player.visualPlaying ? 0 : 2)
                 }
             }
             .buttonStyle(.plain)
@@ -404,6 +410,7 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
         }
+        .frame(height: compact ? 62 : 74)
         .padding(.vertical, compact ? 4 : 8)
     }
 
@@ -459,10 +466,9 @@ struct VinylDisc: View {
             Circle()
                 .stroke(accent.opacity(0.35), lineWidth: 1.5)
                 .scaleEffect(0.97)
+                .animation(.easeInOut(duration: 0.45), value: accent)
             // 中心封面
-            AsyncImage(url: cover.flatMap(URL.init)) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
+            CachedCover(cover: cover) {
                 ZStack {
                     MP.softGradient
                     Image(systemName: "music.note")

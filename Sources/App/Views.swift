@@ -26,9 +26,7 @@ struct CoverThumb: View {
     var size: CGFloat = 52
     var corner: CGFloat = 10
     var body: some View {
-        AsyncImage(url: cover.flatMap(URL.init)) { image in
-            image.resizable().aspectRatio(contentMode: .fill)
-        } placeholder: {
+        CachedCover(cover: cover) {
             ZStack {
                 MP.softGradient
                 Image(systemName: "music.note")
@@ -119,7 +117,7 @@ struct SongRow: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(.black.opacity(0.45))
                         .frame(width: 52, height: 52)
-                    Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                    Image(systemName: player.visualPlaying ? "waveform" : "pause.fill")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(.white)
                 }
@@ -769,10 +767,10 @@ struct MiniPlayer: View {
                     Button { player.toggle() } label: {
                         ZStack {
                             Circle().fill(MP.gradient).frame(width: 38, height: 38)
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            Image(systemName: player.visualPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundStyle(.white)
-                                .offset(x: player.isPlaying ? 0 : 1)
+                                .offset(x: player.visualPlaying ? 0 : 1)
                         }
                     }
                     .buttonStyle(.plain)
