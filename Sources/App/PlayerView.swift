@@ -7,17 +7,18 @@ struct PlayerView: View {
     @AppStorage("lyricTheme") private var themeRaw = LyricTheme.vivid.rawValue
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
+    @State private var showLyrics = false
 
     private var theme: LyricTheme { LyricTheme(rawValue: themeRaw) ?? .vivid }
 
-    /// 按歌曲生成一组炫彩配色（封面取色留到第二版）
+    /// 按歌曲生成一组配色（封面模糊背景 + 光晕）
     private var palette: [Color] {
         let palettes: [[Color]] = [
-            [.pink, .orange, .purple],
+            [MP.pink, MP.gold, MP.violet],
             [.blue, .cyan, .indigo],
             [.green, .mint, .teal],
-            [.purple, .pink, .red],
-            [.orange, .yellow, .pink],
+            [MP.violet, MP.pink, .red],
+            [MP.gold, .yellow, MP.pink],
         ]
         let seed = abs((player.current?.uniqueKey ?? "").hashValue)
         return palettes[seed % palettes.count]
@@ -25,44 +26,78 @@ struct PlayerView: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.035, green: 0.035, blue: 0.043).ignoresSafeArea()
-            if theme != .minimal {
-                glow
-            }
+            blurredBackground
             VStack(spacing: 0) {
                 header
-                Spacer(minLength: 12)
-                lyricsArea
-                Spacer(minLength: 12)
+                Spacer(minLength: 10)
+                if showLyrics {
+                    lyricsArea
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = false } }
+                } else {
+                    discArea
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation(.easeInOut(duration: 0.3)) { showLyrics = true } }
+                    currentLyricPreview
+                }
+                Spacer(minLength: 10)
+                actionRow
                 progress
                 controls
-                themePicker
+                if showLyrics {
+                    themePicker
+                        .padding(.top, 4)
+                }
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, 24)
             .padding(.vertical, 16)
         }
         .preferredColorScheme(.dark)
     }
 
-    private var glow: some View {
+    // MARK: - 背景：封面模糊 + 光晕
+
+    private var blurredBackground: some View {
         ZStack {
-            Circle().fill(palette[0]).frame(width: 340, height: 340)
-                .offset(x: -130, y: -260)
-            Circle().fill(palette[1]).frame(width: 300, height: 300)
-                .offset(x: 150, y: 300)
-            Circle().fill(palette[2]).frame(width: 220, height: 220)
-                .offset(x: 120, y: -80)
+            MP.bg.ignoresSafeArea()
+            AsyncImage(url: player.current?.cover.flatMap(URL.init)) { image in
+                image.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                Color.clear
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .ignoresSafeArea()
+            .blur(radius: 70)
+            .opacity(0.55)
+            Color.black.opacity(0.45).ignoresSafeArea()
+            if theme != .minimal {
+                ZStack {
+                    Circle().fill(palette[0]).frame(width: 320, height: 320)
+                        .offset(x: -140, y: -280)
+                    Circle().fill(palette[1]).frame(width: 280, height: 280)
+                        .offset(x: 160, y: 320)
+                }
+                .blur(radius: 100)
+                .opacity(theme == .vivid ? 0.4 : 0.25)
+                .ignoresSafeArea()
+            }
         }
-        .blur(radius: 90)
-        .opacity(theme == .vivid ? 0.55 : 0.35)
-        .ignoresSafeArea()
     }
+
+    // MARK: - 顶栏
 
     private var header: some View {
         HStack {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.down").font(.headline)
+                Image(systemName: "chevron.down")
+                    .font(.headline.weight(.semibold))
+                    .frame(width: 36, height: 36)
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(Circle())
             }
+            .buttonStyle(.plain)
             Spacer()
             VStack(spacing: 2) {
                 Text(player.current?.title ?? "")
@@ -71,55 +106,102 @@ struct PlayerView: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            if let song = player.current {
-                Button { store.toggleFavorite(song) } label: {
-                    Image(systemName: store.isFavorite(song) ? "heart.fill" : "heart")
-                        .foregroundStyle(store.isFavorite(song) ? .pink : .primary)
-                }
-            }
+            Color.clear.frame(width: 36, height: 36)
         }
     }
+
+    // MARK: - 黑胶唱片（QQ 音乐标志性布局，点按切换歌词）
+
+    private var discArea: some View {
+        ZStack(alignment: .topTrailing) {
+            VinylDisc(cover: player.current?.cover, isPlaying: player.isPlaying,
+                      accent: palette[0])
+                .frame(width: 300, height: 300)
+                .frame(maxWidth: .infinity)
+            tonearm
+                .offset(x: -18, y: -6)
+        }
+        .padding(.top, 18)
+    }
+
+    private var tonearm: some View {
+        ZStack(alignment: .top) {
+            Capsule()
+                .fill(LinearGradient(colors: [.white.opacity(0.85), .white.opacity(0.35)],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: 7, height: 118)
+                .offset(y: 14)
+            Circle()
+                .fill(RadialGradient(colors: [.white, .gray],
+                                     center: .center, startRadius: 2, endRadius: 16))
+                .frame(width: 30, height: 30)
+                .shadow(color: .black.opacity(0.5), radius: 5)
+            Circle().fill(MP.pink).frame(width: 9, height: 9)
+                .offset(y: 124)
+        }
+        .rotationEffect(.degrees(player.isPlaying ? 14 : -4), anchor: .top)
+        .animation(.easeInOut(duration: 0.7), value: player.isPlaying)
+    }
+
+    @ViewBuilder
+    private var currentLyricPreview: some View {
+        let idx = player.currentLyricIndex
+        Group {
+            if idx >= 0, idx < player.lyrics.count {
+                Text(player.lyrics[idx].text)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+            } else {
+                Text(player.lyrics.isEmpty ? "点唱片看歌词" : (player.current?.album ?? ""))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(height: 26)
+        .padding(.top, 22)
+        .animation(.easeInOut(duration: 0.3), value: idx)
+    }
+
+    // MARK: - 歌词（C 炫彩大字默认，A/B 可切换）
 
     @ViewBuilder
     private var lyricsArea: some View {
         if player.lyrics.isEmpty {
             VStack(spacing: 16) {
-                AsyncImage(url: player.current?.cover.flatMap(URL.init)) { image in
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    ZStack {
-                        LinearGradient(colors: palette, startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Image(systemName: "music.note").font(.system(size: 54))
-                    }
-                }
-                .frame(width: 250, height: 250)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .shadow(color: palette[0].opacity(0.5), radius: 34)
+                CoverThumb(cover: player.current?.cover, size: 230, corner: 20)
+                    .shadow(color: palette[0].opacity(0.5), radius: 34)
                 Text("这个音源没有歌词").foregroundStyle(.secondary)
+                Text("点任意处回唱片").font(.caption).foregroundStyle(.secondary)
             }
         } else {
             let idx = player.currentLyricIndex
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
+                if idx > 1 {
+                    Text(player.lyrics[idx - 2].text)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.18))
+                }
                 if idx > 0 {
                     Text(player.lyrics[idx - 1].text)
-                        .font(.system(size: theme == .minimal ? 16 : 18, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .font(.system(size: theme == .minimal ? 16 : 19, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.32))
                 }
                 if idx >= 0, idx < player.lyrics.count {
                     currentLine(player.lyrics[idx].text)
                 } else {
                     Text(player.current?.title ?? "")
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.system(size: 32, weight: .bold))
                 }
                 if idx + 1 < player.lyrics.count {
                     Text(player.lyrics[idx + 1].text)
-                        .font(.system(size: theme == .minimal ? 16 : 18, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .font(.system(size: theme == .minimal ? 16 : 19, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.32))
                 }
                 if idx + 2 < player.lyrics.count {
                     Text(player.lyrics[idx + 2].text)
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.16))
+                        .foregroundStyle(.white.opacity(0.18))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -150,6 +232,57 @@ struct PlayerView: View {
         }
     }
 
+    // MARK: - 操作行：收藏 / 来源 / 音质
+
+    private var actionRow: some View {
+        HStack(spacing: 18) {
+            if let song = player.current {
+                Button { store.toggleFavorite(song) } label: {
+                    Image(systemName: store.isFavorite(song) ? "heart.fill" : "heart")
+                        .font(.system(size: 21))
+                        .foregroundStyle(store.isFavorite(song) ? MP.pink : .white.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+                TagPill(text: song.sourceName)
+            }
+            Spacer()
+            Menu {
+                ForEach(["128k", "320k", "flac"], id: \.self) { q in
+                    Button {
+                        player.quality = q
+                    } label: {
+                        if player.quality == q {
+                            Label(q, systemImage: "checkmark")
+                        } else {
+                            Text(q)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "waveform")
+                    Text(player.quality)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(.horizontal, 11).padding(.vertical, 6)
+                .background(Color.white.opacity(0.09))
+                .clipShape(Capsule())
+            }
+            Button {
+                withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() }
+            } label: {
+                Image(systemName: showLyrics ? "opticaldisc" : "text.quote")
+                    .font(.system(size: 19))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.bottom, 8)
+    }
+
+    // MARK: - 进度 / 控制
+
     private var progress: some View {
         VStack(spacing: 4) {
             Slider(
@@ -161,41 +294,55 @@ struct PlayerView: View {
                     scrubbing = editing
                     if !editing { player.seek(to: scrubValue) }
                 })
-            .tint(.white)
+            .tint(MP.pink)
             HStack {
                 Text(formatTime(scrubbing ? scrubValue : player.currentTime))
                 Spacer()
                 Text(formatTime(player.duration))
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
     }
 
     private var controls: some View {
-        HStack(spacing: 30) {
+        HStack {
             Button { player.shuffle.toggle() } label: {
                 Image(systemName: "shuffle")
-                    .foregroundStyle(player.shuffle ? .pink : .secondary)
+                    .font(.system(size: 19))
+                    .foregroundStyle(player.shuffle ? MP.pink : .white.opacity(0.65))
             }
+            .buttonStyle(.plain)
+            Spacer()
             Button { player.previous() } label: {
-                Image(systemName: "backward.fill").font(.title2)
+                Image(systemName: "backward.fill").font(.system(size: 30))
             }
+            .buttonStyle(.plain)
+            Spacer()
             Button { player.toggle() } label: {
                 ZStack {
-                    Circle().fill(.white).frame(width: 66, height: 66)
+                    Circle().fill(MP.gradient).frame(width: 74, height: 74)
+                        .shadow(color: MP.pink.opacity(0.55), radius: 20, y: 6)
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title2).foregroundStyle(.black)
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(.white)
+                        .offset(x: player.isPlaying ? 0 : 2)
                 }
             }
+            .buttonStyle(.plain)
+            Spacer()
             Button { player.next() } label: {
-                Image(systemName: "forward.fill").font(.title2)
+                Image(systemName: "forward.fill").font(.system(size: 30))
             }
+            .buttonStyle(.plain)
+            Spacer()
             Button { player.repeatOne.toggle() } label: {
                 Image(systemName: player.repeatOne ? "repeat.1" : "repeat")
-                    .foregroundStyle(player.repeatOne ? .pink : .secondary)
+                    .font(.system(size: 19))
+                    .foregroundStyle(player.repeatOne ? MP.pink : .white.opacity(0.65))
             }
+            .buttonStyle(.plain)
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, 16)
     }
 
     private var themePicker: some View {
@@ -205,5 +352,67 @@ struct PlayerView: View {
             }
         }
         .pickerStyle(.segmented)
+    }
+}
+
+// MARK: - 旋转黑胶唱片
+
+struct VinylDisc: View {
+    let cover: String?
+    let isPlaying: Bool
+    let accent: Color
+    @State private var angle: Double = 0
+    @State private var lastTick: Date?
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { context in
+            disc
+                .rotationEffect(.degrees(angle))
+                .onChange(of: context.date) { now in
+                    if let last = lastTick {
+                        angle += now.timeIntervalSince(last) * 20 // 20°/s，一圈 18 秒
+                    }
+                    lastTick = now
+                }
+        }
+        .onChange(of: isPlaying) { playing in
+            if !playing { lastTick = nil }
+        }
+    }
+
+    private var disc: some View {
+        ZStack {
+            Circle()
+                .fill(RadialGradient(colors: [Color(white: 0.16), Color(white: 0.03)],
+                                     center: .center, startRadius: 40, endRadius: 160))
+                .shadow(color: .black.opacity(0.65), radius: 26, y: 12)
+            // 唱片纹路
+            ForEach([0.92, 0.82, 0.72, 0.62], id: \.self) { scale in
+                Circle()
+                    .stroke(Color.white.opacity(0.07), lineWidth: 1)
+                    .scaleEffect(scale)
+            }
+            Circle()
+                .stroke(accent.opacity(0.35), lineWidth: 1.5)
+                .scaleEffect(0.97)
+            // 中心封面
+            AsyncImage(url: cover.flatMap(URL.init)) { image in
+                image.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                ZStack {
+                    MP.softGradient
+                    Image(systemName: "music.note")
+                        .font(.system(size: 44, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+            }
+            .frame(width: 168, height: 168)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            // 中心孔
+            Circle().fill(MP.bg).frame(width: 18, height: 18)
+            Circle().stroke(Color.white.opacity(0.35), lineWidth: 1)
+                .frame(width: 18, height: 18)
+        }
     }
 }

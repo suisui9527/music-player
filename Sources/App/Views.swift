@@ -1,26 +1,88 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+// MARK: - 设计系统（深色高级 + 粉金渐变，与玻璃音符图标一致）
+
+enum MP {
+    static let bg = Color(red: 0.039, green: 0.039, blue: 0.047)          // #0a0a0c
+    static let card = Color.white.opacity(0.055)
+    static let cardStroke = Color.white.opacity(0.08)
+    static let pink = Color(red: 1.0, green: 0.176, blue: 0.47)           // #ff2d78
+    static let gold = Color(red: 1.0, green: 0.71, blue: 0.25)
+    static let violet = Color(red: 0.58, green: 0.36, blue: 1.0)
+    static var gradient: LinearGradient {
+        LinearGradient(colors: [pink, gold], startPoint: .leading, endPoint: .trailing)
+    }
+    static var softGradient: LinearGradient {
+        LinearGradient(colors: [pink.opacity(0.85), violet.opacity(0.7), gold.opacity(0.85)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+struct CoverThumb: View {
+    let cover: String?
+    var size: CGFloat = 52
+    var corner: CGFloat = 10
+    var body: some View {
+        AsyncImage(url: cover.flatMap(URL.init)) { image in
+            image.resizable().aspectRatio(contentMode: .fill)
+        } placeholder: {
+            ZStack {
+                MP.softGradient
+                Image(systemName: "music.note")
+                    .font(.system(size: size * 0.38, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+    }
+}
+
+struct TagPill: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(MP.pink)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(MP.pink.opacity(0.14))
+            .clipShape(Capsule())
+            .lineLimit(1)
+    }
+}
+
+// MARK: - 根视图（首页 / 搜索 / 音源 / 我的）
+
 struct ContentView: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
+    @State private var tab = 0
     @State private var showPlayer = false
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
+            HomeView(goSearch: { tab = 1 }, goSources: { tab = 2 }, goLibrary: { tab = 3 })
+                .tabItem { Label("首页", systemImage: "house.fill") }
+                .tag(0)
             SearchView()
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+                .tag(1)
             SourcesView()
-                .tabItem { Label("音源", systemImage: "puzzlepiece.extension") }
-            LibraryView()
-                .tabItem { Label("我的", systemImage: "heart") }
+                .tabItem { Label("音源", systemImage: "puzzlepiece.extension.fill") }
+                .tag(2)
+            LibraryView(goSearch: { tab = 1 })
+                .tabItem { Label("我的", systemImage: "person.fill") }
+                .tag(3)
         }
-        .tint(.pink)
+        .tint(MP.pink)
+        .toolbarBackground(MP.bg.opacity(0.92), for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
         .safeAreaInset(edge: .bottom) {
             if player.current != nil {
                 MiniPlayer { showPlayer = true }
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 52)
+                    .padding(.bottom, 50)
             }
         }
         .sheet(isPresented: $showPlayer) { PlayerView() }
@@ -36,33 +98,242 @@ struct ContentView: View {
     }
 }
 
+// MARK: - 歌曲行（QQ 音乐式：封面 + 标题 + 歌手·专辑 + 标签 + 红心）
+
 struct SongRow: View {
+    @EnvironmentObject var store: SourceStore
+    @EnvironmentObject var player: Player
     let song: Song
+
+    private var isCurrent: Bool { player.current?.uniqueKey == song.uniqueKey }
+
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: song.cover.flatMap(URL.init)) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
-                ZStack {
-                    Color.white.opacity(0.08)
-                    Image(systemName: "music.note").foregroundStyle(.secondary)
+            ZStack {
+                CoverThumb(cover: song.cover)
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(.black.opacity(0.45))
+                        .frame(width: 52, height: 52)
+                    Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
                 }
             }
-            .frame(width: 46, height: 46)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(song.title).lineLimit(1)
-                Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(song.title)
+                    .font(.body.weight(isCurrent ? .semibold : .regular))
+                    .foregroundStyle(isCurrent ? MP.pink : .primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer()
-            Text(song.sourceName)
-                .font(.caption2)
-                .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Color.pink.opacity(0.18))
-                .clipShape(Capsule())
+            Spacer(minLength: 6)
+            TagPill(text: song.sourceName)
+            Button { store.toggleFavorite(song) } label: {
+                Image(systemName: store.isFavorite(song) ? "heart.fill" : "heart")
+                    .font(.system(size: 16))
+                    .foregroundStyle(store.isFavorite(song) ? MP.pink : .secondary)
+            }
+            .buttonStyle(.plain)
         }
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+    }
+
+    private var subtitle: String {
+        if let album = song.album, !album.isEmpty {
+            return "\(song.artist) · \(album)"
+        }
+        return song.artist
     }
 }
+
+// MARK: - 首页
+
+struct HomeView: View {
+    @EnvironmentObject var store: SourceStore
+    @EnvironmentObject var player: Player
+    let goSearch: () -> Void
+    let goSources: () -> Void
+    let goLibrary: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    header
+                    searchBar
+                    shortcuts
+                    if !store.history.isEmpty {
+                        section(title: "最近播放", icon: "clock.arrow.circlepath",
+                                songs: Array(store.history.prefix(8)),
+                                playList: store.history)
+                    }
+                    if !store.favorites.isEmpty {
+                        section(title: "我喜欢", icon: "heart.fill",
+                                songs: Array(store.favorites.prefix(8)),
+                                playList: store.favorites)
+                    }
+                    if store.history.isEmpty && store.favorites.isEmpty {
+                        emptyState
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 110)
+            }
+            .background(MP.bg.ignoresSafeArea())
+            .navigationBarHidden(true)
+        }
+    }
+
+    private var greeting: String {
+        let h = Calendar.current.component(.hour, from: Date())
+        switch h {
+        case 5..<9: return "早上好"
+        case 9..<12: return "上午好"
+        case 12..<14: return "中午好"
+        case 14..<18: return "下午好"
+        case 18..<23: return "晚上好"
+        default: return "夜深了"
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Music Player")
+                    .font(.system(size: 27, weight: .heavy))
+                    .foregroundStyle(MP.gradient)
+                Text("\(greeting)，今天想听点什么？")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            ZStack {
+                Circle().fill(MP.softGradient).frame(width: 42, height: 42)
+                Image(systemName: "music.note")
+                    .font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+            }
+        }
+    }
+
+    private var searchBar: some View {
+        Button(action: goSearch) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Text("搜索歌曲、歌手").foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 44)
+            .background(MP.card)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var shortcuts: some View {
+        HStack(spacing: 12) {
+            shortcutCard(icon: "heart.fill", title: "我喜欢",
+                         count: store.favorites.count, colors: [MP.pink, MP.violet],
+                         action: goLibrary)
+            shortcutCard(icon: "clock.fill", title: "最近播放",
+                         count: store.history.count, colors: [MP.violet, MP.gold],
+                         action: goLibrary)
+            shortcutCard(icon: "puzzlepiece.extension.fill", title: "我的音源",
+                         count: store.enabledPlugins.count, unit: "个", colors: [MP.gold, MP.pink],
+                         action: goSources)
+        }
+    }
+
+    private func shortcutCard(icon: String, title: String, count: Int, unit: String = "首",
+                              colors: [Color], action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(LinearGradient(colors: colors,
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 38, height: 38)
+                    Image(systemName: icon)
+                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    Text("\(count) \(unit)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(MP.card)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(MP.cardStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func section(title: String, icon: String, songs: [Song], playList: [Song]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: icon).foregroundStyle(MP.pink)
+                Text(title).font(.title3.weight(.bold))
+                Spacer()
+                Button("全部") { goLibrary() }
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(spacing: 2) {
+                ForEach(songs) { song in
+                    Button { player.play(song: song, in: playList) } label: {
+                        SongRow(song: song)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(MP.card)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(MP.cardStroke, lineWidth: 1))
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle().fill(MP.softGradient.opacity(0.25)).frame(width: 96, height: 96)
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 38)).foregroundStyle(MP.pink)
+            }
+            Text("还没有听过歌")
+                .font(.headline)
+            Text(store.enabledPlugins.isEmpty
+                 ? "先去「音源」导入一个 JS 音源，就能开始听了"
+                 : "去搜索一首喜欢的歌，收藏和记录会出现在这里")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button(action: store.enabledPlugins.isEmpty ? goSources : goSearch) {
+                Text(store.enabledPlugins.isEmpty ? "去导入音源" : "去搜歌")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 26).frame(height: 42)
+                    .background(MP.gradient).clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 34)
+        .padding(.horizontal, 20)
+        .background(MP.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(MP.cardStroke, lineWidth: 1))
+    }
+}
+
+// MARK: - 搜索
 
 struct SearchView: View {
     @EnvironmentObject var store: SourceStore
@@ -71,51 +342,153 @@ struct SearchView: View {
     @State private var results: [Song] = []
     @State private var errors: [String] = []
     @State private var searching = false
+    @State private var searched = false
+    @FocusState private var fieldFocused: Bool
+
+    private let hotKeywords = ["周杰伦", "林俊杰", "邓紫棋", "陈奕迅", "Taylor Swift", "五月天"]
 
     var body: some View {
         NavigationStack {
-            Group {
-                if searching {
-                    ProgressView("搜索中…")
-                } else if results.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "music.mic")
-                            .font(.system(size: 44)).foregroundStyle(.secondary)
-                        Text(store.enabledPlugins.isEmpty
-                             ? "还没有启用的音源，去「音源」页导入 JS"
-                             : "搜歌名或歌手，多个音源一起出结果")
-                            .foregroundStyle(.secondary)
-                        ForEach(errors, id: \.self) { e in
-                            Text(e).font(.caption).foregroundStyle(.orange)
-                        }
+            VStack(spacing: 14) {
+                searchField
+                if !searched {
+                    hotSection
+                }
+                content
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .background(MP.bg.ignoresSafeArea())
+            .navigationBarHidden(true)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("歌名 / 歌手", text: $keyword)
+                    .focused($fieldFocused)
+                    .submitLabel(.search)
+                    .onSubmit { Task { await search() } }
+                if !keyword.isEmpty {
+                    Button { keyword = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
-                    .padding()
-                } else {
-                    List(results) { song in
-                        Button { player.play(song: song, in: results) } label: {
-                            SongRow(song: song)
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .background(MP.card)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(fieldFocused ? MP.pink.opacity(0.6) : MP.cardStroke,
+                                      lineWidth: 1))
+            Button { Task { await search() } } label: {
+                Text("搜索")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 18).frame(height: 44)
+                    .background(MP.gradient).clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var hotSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                Image(systemName: "flame.fill").foregroundStyle(MP.gold)
+                Text("热门搜索").font(.headline)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(hotKeywords, id: \.self) { word in
+                        Button {
+                            keyword = word
+                            Task { await search() }
+                        } label: {
+                            Text(word)
+                                .font(.subheadline).foregroundStyle(.primary)
+                                .padding(.horizontal, 16).frame(height: 36)
+                                .background(MP.card).clipShape(Capsule())
+                                .overlay(Capsule().stroke(MP.cardStroke, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }
-                    .listStyle(.plain)
                 }
             }
-            .navigationTitle("Music Player")
-            .searchable(text: $keyword, prompt: "歌名 / 歌手")
-            .onSubmit(of: .search) { Task { await search() } }
+            if store.enabledPlugins.isEmpty {
+                Text("还没有启用的音源，去「音源」页导入 JS 后再搜")
+                    .font(.caption).foregroundStyle(.orange)
+            } else {
+                Text("多个音源一起出结果，点任意一首开始播放")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if searching {
+            VStack(spacing: 14) {
+                ProgressView().tint(MP.pink).scaleEffect(1.3)
+                Text("搜索中…").foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if searched && results.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "music.mic")
+                    .font(.system(size: 42)).foregroundStyle(.secondary)
+                Text("没搜到，换个关键词试试").foregroundStyle(.secondary)
+                ForEach(errors, id: \.self) { e in
+                    Text(e).font(.caption).foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 24)
+        } else if !results.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(errors, id: \.self) { e in
+                        Text(e).font(.caption).foregroundStyle(.orange)
+                    }
+                    VStack(spacing: 2) {
+                        ForEach(results) { song in
+                            Button { player.play(song: song, in: results) } label: {
+                                SongRow(song: song)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(MP.card)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(MP.cardStroke, lineWidth: 1))
+                }
+                .padding(.bottom, 110)
+            }
         }
     }
 
     private func search() async {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
+        fieldFocused = false
         searching = true
+        searched = true
         let r = await store.searchAll(keyword: kw)
         results = r.songs
         errors = r.errors
         searching = false
     }
 }
+
+// MARK: - 音源（导入 / 开关 / 删除，逻辑不变，换深色卡片皮）
 
 struct SourcesView: View {
     @EnvironmentObject var store: SourceStore
@@ -130,26 +503,24 @@ struct SourcesView: View {
             List {
                 Section {
                     ForEach(store.plugins) { plugin in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(plugin.name).font(.headline)
-                                if plugin.isDemo {
-                                    Text("示例").font(.caption2)
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(Color.blue.opacity(0.25))
-                                        .clipShape(Capsule())
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 8) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(MP.softGradient).frame(width: 36, height: 36)
+                                    Image(systemName: "puzzlepiece.extension.fill")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(.white)
                                 }
-                                if plugin.isLX {
-                                    Text("LX").font(.caption2)
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(Color.purple.opacity(0.3))
-                                        .clipShape(Capsule())
-                                }
+                                Text(plugin.name).font(.headline).lineLimit(1)
+                                if plugin.isDemo { badge("示例", .blue) }
+                                if plugin.isLX { badge("LX", MP.violet) }
                                 Spacer()
                                 Toggle("", isOn: Binding(
                                     get: { plugin.enabled },
                                     set: { store.setEnabled(plugin, $0) }))
                                     .labelsHidden()
+                                    .tint(MP.pink)
                             }
                             Text("v\(plugin.version) · 访问域名：\(plugin.approvedDomains.joined(separator: "、"))")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -159,6 +530,8 @@ struct SourcesView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
+                        .padding(.vertical, 4)
+                        .listRowBackground(MP.card)
                     }
                     .onDelete { offsets in
                         for i in offsets { store.removePlugin(store.plugins[i]) }
@@ -169,18 +542,20 @@ struct SourcesView: View {
                     Text("音源 JS 在沙箱里运行，只能访问导入时确认过的域名，拿不到你的照片、通讯录和其他音源的数据。")
                 }
                 Section {
-                    Button {
-                        showImporter = true
-                    } label: {
+                    Button { showImporter = true } label: {
                         Label("从文件导入 JS", systemImage: "doc.badge.plus")
+                            .foregroundStyle(MP.pink)
                     }
-                    Button {
-                        showURLAlert = true
-                    } label: {
+                    .listRowBackground(MP.card)
+                    Button { showURLAlert = true } label: {
                         Label("从链接导入 JS", systemImage: "link.badge.plus")
+                            .foregroundStyle(MP.pink)
                     }
+                    .listRowBackground(MP.card)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(MP.bg.ignoresSafeArea())
             .navigationTitle("音源")
             .fileImporter(isPresented: $showImporter,
                           allowedContentTypes: [.data, .plainText]) { result in
@@ -225,6 +600,13 @@ struct SourcesView: View {
         }
     }
 
+    private func badge(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(color.opacity(0.28))
+            .clipShape(Capsule())
+    }
+
     private func download() async {
         guard let url = URL(string: urlText.trimmingCharacters(in: .whitespaces)) else {
             importError = "链接无效"; return
@@ -251,40 +633,104 @@ struct SourcesView: View {
     }
 }
 
+// MARK: - 我的（收藏 + 历史）
+
 struct LibraryView: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
+    let goSearch: () -> Void
 
     var body: some View {
         NavigationStack {
-            List {
-                if !store.favorites.isEmpty {
-                    Section("收藏") {
-                        ForEach(store.favorites) { song in
-                            Button { player.play(song: song, in: store.favorites) } label: {
-                                SongRow(song: song)
-                            }.buttonStyle(.plain)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    profileHeader
+                    if !store.favorites.isEmpty {
+                        librarySection(title: "我喜欢", icon: "heart.fill",
+                                       songs: store.favorites)
+                    }
+                    if !store.history.isEmpty {
+                        librarySection(title: "最近播放", icon: "clock.arrow.circlepath",
+                                       songs: store.history)
+                    }
+                    if store.favorites.isEmpty && store.history.isEmpty {
+                        VStack(spacing: 12) {
+                            Image(systemName: "heart.slash")
+                                .font(.system(size: 40)).foregroundStyle(.secondary)
+                            Text("还没有收藏和播放记录")
+                                .foregroundStyle(.secondary)
+                            Button(action: goSearch) {
+                                Text("去搜歌")
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 26).frame(height: 42)
+                                    .background(MP.gradient).clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                        .background(MP.card)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .stroke(MP.cardStroke, lineWidth: 1))
                     }
                 }
-                if !store.history.isEmpty {
-                    Section("最近播放") {
-                        ForEach(store.history) { song in
-                            Button { player.play(song: song, in: store.history) } label: {
-                                SongRow(song: song)
-                            }.buttonStyle(.plain)
-                        }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 110)
+            }
+            .background(MP.bg.ignoresSafeArea())
+            .navigationBarHidden(true)
+        }
+    }
+
+    private var profileHeader: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle().fill(MP.softGradient).frame(width: 58, height: 58)
+                Image(systemName: "music.note")
+                    .font(.system(size: 25, weight: .bold)).foregroundStyle(.white)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("我的音乐").font(.title2.weight(.bold))
+                Text("收藏 \(store.favorites.count) 首 · 听过 \(store.history.count) 首 · 音源 \(store.enabledPlugins.count) 个")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(16)
+        .background(MP.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(MP.cardStroke, lineWidth: 1))
+    }
+
+    private func librarySection(title: String, icon: String, songs: [Song]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: icon).foregroundStyle(MP.pink)
+                Text(title).font(.title3.weight(.bold))
+                Text("\(songs.count)").font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(spacing: 2) {
+                ForEach(songs) { song in
+                    Button { player.play(song: song, in: songs) } label: {
+                        SongRow(song: song)
                     }
-                }
-                if store.favorites.isEmpty && store.history.isEmpty {
-                    Text("还没有收藏和播放记录，去搜首歌听听")
-                        .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
                 }
             }
-            .navigationTitle("我的")
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(MP.card)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(MP.cardStroke, lineWidth: 1))
         }
     }
 }
+
+// MARK: - 迷你播放器
 
 struct MiniPlayer: View {
     @EnvironmentObject var player: Player
@@ -292,29 +738,52 @@ struct MiniPlayer: View {
 
     var body: some View {
         if let song = player.current {
-            HStack(spacing: 12) {
-                AsyncImage(url: song.cover.flatMap(URL.init)) { image in
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: { Color.white.opacity(0.1) }
-                .frame(width: 40, height: 40)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title).font(.subheadline).lineLimit(1)
-                    Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    CoverThumb(cover: song.cover, size: 42, corner: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Button { player.toggle() } label: {
+                        ZStack {
+                            Circle().fill(MP.gradient).frame(width: 38, height: 38)
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                                .offset(x: player.isPlaying ? 0 : 1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    Button { player.next() } label: {
+                        Image(systemName: "forward.fill").font(.title3)
+                    }
+                    .buttonStyle(.plain)
                 }
-                Spacer()
-                Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title3)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.white.opacity(0.12))
+                        Rectangle().fill(MP.gradient)
+                            .frame(width: geo.size.width * progressFraction)
+                    }
                 }
-                Button { player.next() } label: {
-                    Image(systemName: "forward.fill").font(.title3)
-                }
+                .frame(height: 2.5)
             }
-            .padding(10)
             .background(.ultraThinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .background(MP.bg.opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(MP.cardStroke, lineWidth: 1))
+            .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
             .onTapGesture { onTap() }
         }
+    }
+
+    private var progressFraction: CGFloat {
+        guard player.duration > 0 else { return 0 }
+        return min(max(CGFloat(player.currentTime / player.duration), 0), 1)
     }
 }
