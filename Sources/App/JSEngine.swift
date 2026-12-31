@@ -327,11 +327,14 @@ final class SourceRuntime {
         }
     }
 
-    func playURL(song: Song, quality: String) async throws -> (url: String, headers: [String: String]) {
+    func playURL(song: Song, quality: String, exactQuality: Bool = false) async throws -> (url: String, headers: [String: String]) {
         if plugin.isLX, let platform = song.platform {
-            // LX：musicUrl 取链。音质不可用时逐级降档重试。
+            // LX：musicUrl 取链。所选音质失败时先补 320k 再降档，任一成功即播；
+            // exactQuality 供健康探针逐档实测，不被内部兜底掩盖。
             var qualities = [quality]
-            for q in ["320k", "128k"] where !qualities.contains(q) { qualities.append(q) }
+            if !exactQuality {
+                for q in ["320k", "128k", "flac"] where !qualities.contains(q) { qualities.append(q) }
+            }
             var lastError: Error = SourceError.script("音源没有返回播放地址")
             for q in qualities {
                 do {

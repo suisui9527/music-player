@@ -153,10 +153,22 @@ extension SourceStore {
                 }
                 song = first
             }
-            _ = try await runtime.playURL(song: song, quality: "128k")
+            // 有些音源 128k 取链失败但 320k 正常，逐档试，任一成功即通过
+            var lastError: Error = SourceError.script("音源没有返回播放地址")
+            var okQuality: String?
+            for q in ["320k", "128k", "flac"] {
+                do {
+                    _ = try await runtime.playURL(song: song, quality: q, exactQuality: true)
+                    okQuality = q
+                    break
+                } catch {
+                    lastError = error
+                }
+            }
+            guard let okQuality else { throw lastError }
             let ms = Date().timeIntervalSince(start) * 1000
             recordHealth(pluginId: plugin.id, success: true, responseMs: ms)
-            return "检测通过：取链成功，耗时 \(Int(ms))ms（未播放）"
+            return "检测通过：\(okQuality) 取链成功，耗时 \(Int(ms))ms（未播放）"
         } catch {
             let ms = Date().timeIntervalSince(start) * 1000
             recordHealth(pluginId: plugin.id, success: false, responseMs: ms, error: error)
