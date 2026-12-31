@@ -95,7 +95,7 @@ enum NetworkGuard {
         }
         let approved = Set(approvedDomains.map { $0.lowercased() })
         if !approved.contains(host) {
-            return "域名未授权: \(host)（在音源管理里重新导入并确认）"
+            return "域名未授权（在音源管理里重新导入并确认）"
         }
         return nil
     }

@@ -81,8 +81,7 @@ struct SourceDiagnosticsView: View {
                     let qualities = store.runtime(for: current)?.lxQualities ?? []
                     statRow("声明音质", qualities.isEmpty ? "未声明" : qualities.joined(separator: "、"))
                 }
-                statRow("授权域名", current.approvedDomains.isEmpty
-                        ? "无" : current.approvedDomains.joined(separator: "、"))
+                statRow("授权域名", "已授权 \(current.approvedDomains.count) 个域名")
             }
             Section {
                 Button {
@@ -159,7 +158,7 @@ struct OnboardingCard: View {
             }
             if expanded {
                 stepRow(1, "导入音源 JS", "从文件选，或粘贴音源链接下载")
-                stepRow(2, "确认授权域名", "导入时会列出它要访问的域名，你确认才放行")
+                stepRow(2, "确认授权域名", "导入时你确认才放行")
                 stepRow(3, "搜歌播放", "回搜索页输入歌名，点任意一首开始听")
                 HStack(spacing: 10) {
                     Button { actions.importFile() } label: {

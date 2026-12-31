@@ -312,9 +312,7 @@ struct SourceImportHost<Content: View>: View {
                 let domains = SourceStore.extractDomains(script)
                 let typeLine = SourceStore.isLXScript(script)
                     ? "类型：LX 音源（搜索走网易云/酷我，取链走这个 JS）\n" : ""
-                Text("\(meta.name) v\(meta.version)\n\(typeLine)将访问：\(domains.isEmpty ? "（代码里没写死域名）"
-                        : domains.prefix(6).joined(separator: "、")
-                            + (domains.count > 6 ? " 等共 \(domains.count) 个域名" : ""))\n只导入你信任来源的 JS。")
+                Text("\(meta.name) v\(meta.version)\n\(typeLine)将访问 \(domains.count) 个域名，确认后只放行这些域名。\n只导入你信任来源的 JS。")
             }
         }
     }

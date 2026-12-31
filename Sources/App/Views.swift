@@ -838,7 +838,7 @@ struct SourcesView: View {
                                     .labelsHidden()
                                     .tint(MP.pink)
                             }
-                            Text("v\(plugin.version) · 访问域名：\(plugin.approvedDomains.joined(separator: "、"))")
+                            Text("v\(plugin.version) · 已授权 \(plugin.approvedDomains.count) 个域名")
                                 .font(.caption).foregroundStyle(.secondary)
                             if plugin.isLX {
                                 let codes = plugin.lxSources ?? ["wy", "kw"]
