@@ -544,12 +544,17 @@ struct SearchView: View {
         NavigationStack {
             VStack(spacing: 14) {
                 searchField
-                if store.enabledPlugins.isEmpty {
-                    OnboardingCard()
-                } else if !searched {
-                    hotSection
+                // 搜索中/已搜索：结果紧贴搜索框最先显示，热门/引导不再占位
+                if searching || searched {
+                    content
+                } else {
+                    if store.enabledPlugins.isEmpty {
+                        OnboardingCard()
+                    } else {
+                        hotSection
+                    }
+                    content
                 }
-                content
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -569,7 +574,12 @@ struct SearchView: View {
                     .submitLabel(.search)
                     .onSubmit { Task { await search() } }
                 if !keyword.isEmpty {
-                    Button { keyword = "" } label: {
+                    Button {
+                        keyword = ""
+                        results = []
+                        errors = []
+                        searched = false
+                    } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
@@ -632,8 +642,10 @@ struct SearchView: View {
             VStack(spacing: 14) {
                 ProgressView().tint(MP.pink).scaleEffect(1.3)
                 Text("搜索中…").foregroundStyle(.secondary)
+                Spacer()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, 36)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else if searched && results.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "music.mic")
@@ -643,12 +655,18 @@ struct SearchView: View {
                     Text(e).font(.caption).foregroundStyle(.orange)
                         .multilineTextAlignment(.center)
                 }
+                Spacer()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, 36)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, 24)
         } else if !results.isEmpty {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    Color.clear.frame(height: 1).id("search-results-top")
+                    Text("搜索结果 \(results.count) 首")
+                        .font(.headline)
                     ForEach(errors, id: \.self) { e in
                         Text(e).font(.caption).foregroundStyle(.orange)
                     }
@@ -669,6 +687,12 @@ struct SearchView: View {
                 }
                 .padding(.bottom, 110)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .onChange(of: results.map { $0.uniqueKey }) { _ in
+                // 新一轮结果自动回顶，不停留在上次滚动位置
+                proxy.scrollTo("search-results-top", anchor: .top)
+            }
+            }
         }
     }
 
@@ -676,6 +700,8 @@ struct SearchView: View {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
         fieldFocused = false
+        results = []
+        errors = []
         searching = true
         searched = true
         let r = await store.searchAll(keyword: kw)
