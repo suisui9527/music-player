@@ -82,6 +82,7 @@ enum PlatformSearch {
             let albumId = (album?["id"] as? NSNumber)?.stringValue
             let cover = (album?["picUrl"] as? String)?.replacingOccurrences(of: "http://", with: "https://")
             let duration = ((item["dt"] as? NSNumber)?.doubleValue ?? 0) / 1000
+            guard duration >= 60 else { return nil } // 过滤少于1分钟（试听片段）
             var types: [String: Any] = [:]
             if item["l"] != nil { types["128k"] = [String: Any]() }
             if item["h"] != nil { types["320k"] = [String: Any]() }
@@ -123,6 +124,7 @@ enum PlatformSearch {
             let albumName = item["ALBUM"] as? String
             let albumId = item["ALBUMID"] as? String
             let duration = Double(item["DURATION"] as? String ?? "") ?? 0
+            guard duration >= 60 else { return nil } // 过滤少于1分钟（试听片段）
             var cover: String?
             if let short = item["web_albumpic_short"] as? String, !short.isEmpty {
                 // short 形如 120/s4s99/70/xxx.jpg，首段是尺寸，换 500 拿大图

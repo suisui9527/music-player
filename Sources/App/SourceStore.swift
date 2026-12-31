@@ -180,7 +180,7 @@ final class SourceStore: ObservableObject {
                 errors.append("\(plugin.name)：\(error.localizedDescription)")
             }
         }
-        return (songs, errors)
+        return (songs.filter { ($0.duration ?? 60) >= 60 }, errors) // 过滤少于1分钟
     }
 
     // MARK: - 收藏 / 历史
