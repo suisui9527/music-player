@@ -166,7 +166,7 @@ struct PlayerView: View {
             ? max(120, min(h * 0.48, w * 0.32, 200))
             : max(160, min(h * 0.62, w * 0.36, 320))
         let rightW = max(240, min(560, w - disc - 28 - 64))
-        return HStack(spacing: 28, alignment: .top) {
+        return HStack(alignment: .top, spacing: 28) {
             VStack(spacing: 8) {
                 discArea(diameter: disc, expand: false)
                     .contentShape(Rectangle())
