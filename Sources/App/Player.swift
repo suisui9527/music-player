@@ -23,7 +23,8 @@ enum PlaybackDisplayState: Equatable {
         }
     }
 
-    /// 播放键的无障碍标签（下一步动作；加载中无动作，只报状态）
+    /// 播放键的无障碍标签（下一步动作；解析中不可操作只报状态，
+    /// 缓冲时可暂停就朗读“暂停”）
     var playButtonLabel: String {
         switch self {
         case .loading: return "加载中"
@@ -58,6 +59,10 @@ final class Player: ObservableObject {
     @Published var lyrics: [LyricLine] = []
     /// 歌词请求中（切歌后到歌词返回前）：界面显示加载中，不提前下「暂无歌词」结论
     @Published var lyricsLoading = false
+    /// 歌词状态：只有脚本明确返回空歌词才算确认无词；
+    /// 请求失败 / 无歌词方法 / 格式不明一律是「暂未获取到歌词」
+    enum LyricState { case unknown, loading, emptyConfirmed, available }
+    @Published var lyricState: LyricState = .unknown
     @Published var quality: String =
         UserDefaults.standard.string(forKey: "defaultQuality") ?? "320k"
     @Published var repeatOne = false
@@ -99,8 +104,9 @@ final class Player: ObservableObject {
         queue.indices.contains(index) ? queue[index] : nil
     }
 
-    /// 视觉播放状态：加载新歌期间保持“播放中”外观，真正暂停才停
-    var visualPlaying: Bool { isPlaying || isLoading }
+    /// 视觉播放状态：只有真正播放才转盘/抬唱臂；解析加载中不转，
+    /// 避免用户以为已在播（DESIGN-REVIEW4 §5.1.2）
+    var visualPlaying: Bool { isPlaying }
 
     /// 当前曲的统一展示状态：加载/缓冲优先，其次失败（暂无音源），
     /// 再次播放，最后才是已暂停。停在失败曲目时 isPlaying=false，
@@ -193,6 +199,16 @@ final class Player: ObservableObject {
                              resumeAt: Double = 0,
                              autoplay: Bool = true) async {
         guard let song = current else { isLoading = false; lyricsLoading = false; return }
+        // 新曲选中即归属新曲：先递增代次、清旧词旧进度、置歌词加载中，
+        // 再进失败处理——旧词绝不留在新歌名下（DESIGN-REVIEW4 §5.1.2）
+        loadGeneration += 1
+        let generation = loadGeneration
+        isLoading = true
+        currentTime = resumeAt
+        duration = song.duration ?? 0
+        lyrics = []
+        lyricState = .loading
+        lyricsLoading = true
         guard let store,
               let plugin = store.plugins.first(where: { $0.id == song.sourceId }),
               let runtime = store.runtime(for: plugin) else {
@@ -200,15 +216,8 @@ final class Player: ObservableObject {
                                 consecutiveSkips: consecutiveSkips)
             return
         }
-        loadGeneration += 1
-        let generation = loadGeneration
-        isLoading = true
         // 进度立刻归零并用新歌时长占位，避免旧歌时间继续走、加载完再跳
         // （音质重取时保留原进度显示，不跳回 0）
-        currentTime = resumeAt
-        duration = song.duration ?? 0
-        lyrics = []
-        lyricsLoading = true
         // 预加载命中：直接用缓存链接/歌词，不再等解析
         if let hit = preloadCache[song.uniqueKey],
            hit.expiresAt > Date(), hit.quality == quality,
@@ -285,13 +294,26 @@ final class Player: ObservableObject {
         updateNowPlaying(song: song)
         if let prefetchedLyrics {
             lyrics = prefetchedLyrics
+            lyricState = prefetchedLyrics.isEmpty ? .unknown : .available
             lyricsLoading = false
         } else {
             Task { @MainActor in
                 let lrc = await runtime.lyric(song: song)
                 // 已切到下一首时不碰新歌的歌词/加载态
                 guard generation == loadGeneration else { return }
-                lyrics = lrc.map { LRCParser.parse($0) } ?? []
+                if let lrc {
+                    let parsed = LRCParser.parse(lrc)
+                    lyrics = parsed
+                    // 只有明确返回空字符串才算确认无词；有内容但解析不出行
+                    // 是格式不明，仍是「暂未获取到歌词」
+                    lyricState = parsed.isEmpty
+                        ? (lrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                           ? .emptyConfirmed : .unknown)
+                        : .available
+                } else {
+                    lyrics = []
+                    lyricState = .unknown
+                }
                 lyricsLoading = false
             }
         }
@@ -420,6 +442,9 @@ final class Player: ObservableObject {
         failedKeys.insert(song.uniqueKey)
         isPlaying = false
         isBuffering = false
+        // 失败也清旧词：停在失败曲目时下方不再显示上一首的歌词
+        lyrics = []
+        lyricState = .unknown
         if queue.count > 1, consecutiveSkips < 3 {
             showToast("《\(song.title)》暂无可用音源，已为你跳过")
             index = nextIndex()
@@ -443,7 +468,17 @@ final class Player: ObservableObject {
     }
 
     func toggle() {
-        if isLoading || current == nil { return }
+        // 缓冲等待中可暂停（朗读“暂停”）；纯解析中不可操作，忽略点击
+        if isLoading {
+            if isBuffering {
+                avPlayer.pause()
+                isPlaying = false
+                isBuffering = false
+                updateNowPlayingTime()
+            }
+            return
+        }
+        if current == nil { return }
         // 停在失败曲目：播放键是「重试播放」，重新解析而不是对失效条目 play()
         if currentDisplayState == .unavailable {
             Task { await loadCurrent() }
@@ -532,6 +567,7 @@ final class Player: ObservableObject {
         currentTime = 0
         duration = 0
         lyrics = []
+        lyricState = .unknown
         lyricsLoading = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }

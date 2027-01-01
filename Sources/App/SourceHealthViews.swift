@@ -158,8 +158,8 @@ struct OnboardingCard: View {
             }
             if expanded {
                 stepRow(1, "导入脚本", "从文件选，或粘贴音源链接下载")
-                stepRow(2, "确认并启用", "脚本声明访问的域名会列给你确认，只放行你确认的")
-                stepRow(3, "搜歌播放", "回搜索页输入歌名，点任意一首开始听")
+                stepRow(2, "确认并启用", "查看脚本声明访问的域名数量，确认信任后启用")
+                stepRow(3, "搜歌播放", "启用后自动进入搜索，输入歌名即可")
                 // 全屏唯一渐变给「导入文件」，链接次级纯色；大字体上下排
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) { importFileButton(actions); importURLButton(actions) }

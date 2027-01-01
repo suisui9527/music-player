@@ -200,7 +200,7 @@ struct SongRow: View {
                 CoverThumb(cover: song.cover)
                 if isCurrent {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(.black.opacity(0.55))
+                        .fill(.black.opacity(0.70))
                         .frame(width: 52, height: 52)
                     // 图标只是视觉提示，状态词只由副标题朗读一次（P0-2）
                     Group {

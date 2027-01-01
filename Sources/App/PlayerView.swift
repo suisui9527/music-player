@@ -132,6 +132,8 @@ struct PlayerView: View {
                 } else {
                     VStack(spacing: 0) {
                         discArea(diameter: disc)
+                            // 切歌淡出只限图像层，歌词保持亮度（§5.1.3）
+                            .opacity(swipeOpacity)
                         currentLyricPreview
                     }
                 }
@@ -140,7 +142,6 @@ struct PlayerView: View {
             .contentShape(Rectangle())
             .onTapGesture { dismissSwipeHint(); withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
             .offset(swipeOffset)
-            .opacity(swipeOpacity)
             .gesture(swipeGesture)
             Spacer(minLength: compact ? 4 : 10)
             actionRow
@@ -156,39 +157,51 @@ struct PlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// 横屏（iPhone 横置 / iPad 横置）：左唱片，右信息与控制
+    /// 横屏（iPhone 横置 / iPad 横置）：左唱片+操作，右信息与控制。
+    /// 短屏先按实测高度预算：主题/辅助操作移到左栏唱片下方，盘可缩到 120pt，
+    /// 右栏先给歌词留足空间，歌词区不够时可滚动读完（DESIGN-REVIEW4 §5.1.1）
     private func landscapeLayout(width w: CGFloat, height h: CGFloat) -> some View {
-        let disc = max(196, min(h * 0.74, w * 0.38, 360))
-        let rightW = max(260, min(560, w - disc - 28 - 64))
-        return HStack(spacing: 28) {
-            discArea(diameter: disc, expand: false)
-                .contentShape(Rectangle())
-                .onTapGesture { dismissSwipeHint(); withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
-                .offset(swipeOffset)
-                .opacity(swipeOpacity)
-                .gesture(swipeGesture)
+        let short = h < 400
+        let disc = short
+            ? max(120, min(h * 0.48, w * 0.32, 200))
+            : max(160, min(h * 0.62, w * 0.36, 320))
+        let rightW = max(240, min(560, w - disc - 28 - 64))
+        return HStack(spacing: 28, alignment: .top) {
+            VStack(spacing: 8) {
+                discArea(diameter: disc, expand: false)
+                    .contentShape(Rectangle())
+                    .onTapGesture { dismissSwipeHint(); withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() } }
+                    .offset(swipeOffset)
+                    .gesture(swipeGesture)
+                // 短屏：操作行与主题移到左栏，右栏只留歌词+进度+控制
+                if short {
+                    actionRow
+                    if showLyrics { themePicker }
+                }
+            }
+            .frame(width: disc)
             VStack(spacing: 0) {
                 header
                 Spacer(minLength: 4)
                 if showLyrics {
+                    // 短屏先给歌词保底高度（右栏已扣顶栏/进度/控制），
+                    // 槽位预算按此实测高度收邻句，不足时正文内部收句读完
                     lyricsArea(width: w * 0.5)
-                        .frame(maxHeight: .infinity)
+                        .frame(height: max(90, h - 200))
                         .contentShape(Rectangle())
                         .onTapGesture { dismissSwipeHint(); withAnimation(.easeInOut(duration: 0.3)) { showLyrics = false } }
-                        .offset(swipeOffset)
-                        .opacity(swipeOpacity)
                         .gesture(swipeGesture)
                 } else {
                     currentLyricPreview
-                        .offset(swipeOffset)
-                        .opacity(swipeOpacity)
                         .gesture(swipeGesture)
                     Spacer(minLength: 4)
                 }
-                actionRow
+                if !short {
+                    actionRow
+                }
                 progress
-                controls(compact: h < 500)
-                if showLyrics {
+                controls(compact: true)
+                if showLyrics, !short {
                     themePicker
                         .padding(.top, 4)
                 }
@@ -290,8 +303,6 @@ struct PlayerView: View {
             .ignoresSafeArea()
             .blur(radius: 70)
             .opacity(0.55)
-            // 统一深色衬底：浅色封面下歌词/控件也达标，封面色只留在氛围层
-            Color.black.opacity(0.58).ignoresSafeArea()
             if theme != .minimal {
                 ZStack {
                     Circle().fill(ambiencePalette[0]).frame(width: 320, height: 320)
@@ -303,6 +314,9 @@ struct PlayerView: View {
                 .opacity(theme == .vivid ? 0.28 : 0.18)
                 .ignoresSafeArea()
             }
+            // 统一深色衬底盖在光晕之上：字下局部亮度不被光晕抬高，
+            // 浅色封面下歌词/控件也达标，封面色只留在氛围层（§5.1.3）
+            Color.black.opacity(0.58).ignoresSafeArea()
         }
         // 配色随歌曲平滑过渡，不瞬间跳变（只动画颜色/透明度，不动布局）
         .animation(.easeInOut(duration: 0.45), value: player.current?.uniqueKey)
@@ -393,7 +407,8 @@ struct PlayerView: View {
                 previewLine(player.lyrics[idx].text)
             } else {
                 Text(player.lyricsLoading ? "歌词加载中…"
-                     : (player.lyrics.isEmpty ? "点唱片看歌词"
+                     : (player.lyrics.isEmpty
+                        ? (player.lyricState == .emptyConfirmed ? "暂无歌词" : "暂未获取到歌词")
                         : (player.current?.album ?? "")))
                     .font(.subheadline).foregroundStyle(MP.textSecondary)
                     .lineLimit(2).multilineTextAlignment(.center)
@@ -404,11 +419,30 @@ struct PlayerView: View {
         .animation(.easeInOut(duration: 0.3), value: idx)
     }
 
-    /// 唱片下当前行预览，跟随主题并带逐字填充（高度固定 26，切换不跳版）
+    /// 唱片下当前行预览，跟随主题并带逐字填充（高度固定 26，切换不跳版）；
+    /// 折行时整句高亮，不让矩形遮罩同时点亮两行左侧（§5.1.5）
     @ViewBuilder
     private func previewLine(_ text: String) -> some View {
-        karaokeText(progress: lineProgress) { bright in
-            previewText(text, bright: bright)
+        GeometryReader { geo in
+            if lineProgress >= 1
+                || !isSingleLine(text, width: geo.size.width,
+                                 fontSize: previewFontSize()) {
+                previewText(text, bright: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                karaokeText(progress: lineProgress) { bright in
+                    previewText(text, bright: bright)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func previewFontSize() -> CGFloat {
+        switch theme {
+        case .vivid: return previewVividSize
+        case .classic: return previewClassicSize
+        case .minimal: return previewMinimalSize
         }
     }
 
@@ -485,12 +519,18 @@ struct PlayerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                // 已知无词只留一句准确说明 + 一枚母题（EmptyState 自带），
+                // 不再叠封面缩图、不用“点任意处回唱片”类看词邀请（§5.1.5）
                 VStack(spacing: 0) {
-                    CoverThumb(cover: player.current?.cover,
-                               size: max(120, min(w * 0.4, 180)), corner: 20)
-                        .shadow(color: MP.pink.opacity(0.5), radius: 34)
-                    EmptyStateView(title: player.current?.title ?? "暂无歌词",
-                                   detail: "暂无歌词 · 点任意处回唱片")
+                    if player.current?.cover != nil {
+                        CoverThumb(cover: player.current?.cover,
+                                   size: max(120, min(w * 0.4, 180)), corner: 20)
+                            .shadow(color: MP.pink.opacity(0.5), radius: 34)
+                    }
+                    EmptyStateView(
+                        title: player.current?.title ?? "暂无歌词",
+                        detail: player.lyricState == .emptyConfirmed
+                            ? "暂无歌词" : "暂未获取到歌词")
                 }
                 .frame(maxWidth: .infinity)
                 .animation(.easeInOut(duration: 0.3), value: theme)
@@ -667,27 +707,68 @@ struct PlayerView: View {
             19 * typeCapFactor)
     }
 
-    /// 估算文本宽度：全角约 1em、半角约 0.6em、空格 0.3em（偏保守）
-    private func estimatedTextWidth(_ text: String, fontSize: CGFloat,
-                                    tracking: CGFloat) -> CGFloat {
-        var em: CGFloat = 0
-        for scalar in text.unicodeScalars {
-            if scalar == " " { em += 0.3 }
-            else if scalar.value > 0x2E7F { em += 1.0 }
-            else { em += 0.6 }
+    /// 真实排版测量（§5.1.1）：用与正文相同字体/字重/字距/行距的
+    /// NSAttributedString 量宽高，不再用 Unicode 标量估宽。
+    private func uiFont(size: CGFloat, weight: Font.Weight) -> UIFont {
+        let w: UIFont.Weight
+        switch weight {
+        case .heavy: w = .heavy
+        case .bold: w = .bold
+        case .semibold: w = .semibold
+        case .light: w = .light
+        case .regular: w = .regular
+        default: w = .regular
         }
-        return em * fontSize + tracking * CGFloat(text.count)
+        return UIFont.systemFont(ofSize: size, weight: w)
     }
 
-    /// 估算文本高度：按估宽折行，行高 1.25em + 行距（偏保守，宁可先收邻句）
+    private func measuredTextSize(_ text: String, fontSize: CGFloat,
+                                  weight: Font.Weight, tracking: CGFloat,
+                                  lineSpacing: CGFloat, width: CGFloat) -> CGSize {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = lineSpacing
+        style.lineBreakMode = .byWordWrapping
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: uiFont(size: fontSize, weight: weight),
+            .kern: tracking,
+            .paragraphStyle: style,
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attrs)
+        let rect = attributed.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil)
+        return CGSize(width: ceil(rect.width), height: ceil(rect.height))
+    }
+
+    private func currentWeight() -> Font.Weight {
+        switch theme {
+        case .vivid: return .heavy
+        case .classic: return .semibold
+        case .minimal: return .light
+        }
+    }
+
+    /// 单行实测宽度
+    private func estimatedTextWidth(_ text: String, fontSize: CGFloat,
+                                    tracking: CGFloat) -> CGFloat {
+        measuredTextSize(text, fontSize: fontSize, weight: currentWeight(),
+                         tracking: tracking, lineSpacing: 0,
+                         width: .greatestFiniteMagnitude).width
+    }
+
+    /// 实测文本高度：按实测折行，行高含行距
     private func estimatedHeight(_ text: String, fontSize: CGFloat, width: CGFloat,
                                  maxLines: Int?, lineSpacing: CGFloat,
-                                 tracking: CGFloat) -> CGFloat {
-        let textW = estimatedTextWidth(text, fontSize: fontSize, tracking: tracking)
-        var lines = max(1, Int(ceil(textW / max(width, 1))))
-        if let maxLines { lines = min(lines, maxLines) }
-        return CGFloat(lines) * fontSize * 1.25
-            + CGFloat(max(lines - 1, 0)) * lineSpacing
+                                 tracking: CGFloat,
+                                 weight: Font.Weight? = nil) -> CGFloat {
+        let w = weight ?? currentWeight()
+        let size = measuredTextSize(text, fontSize: fontSize, weight: w,
+                                    tracking: tracking, lineSpacing: lineSpacing,
+                                    width: max(width, 1))
+        guard let maxLines else { return size.height }
+        let lineHeight = fontSize * 1.25 + lineSpacing
+        return min(size.height, CGFloat(maxLines) * lineHeight)
     }
 
     /// 邻句估算高度；越界（首尾/前奏）按单行占位，保当前句位置稳定
@@ -695,7 +776,8 @@ struct PlayerView: View {
         let size = neighborFontSize(far: far)
         guard i >= 0, i < player.lyrics.count else { return size * 1.25 }
         return estimatedHeight(player.lyrics[i].text, fontSize: size, width: width,
-                               maxLines: 2, lineSpacing: 0, tracking: 0)
+                               maxLines: 2, lineSpacing: 0, tracking: 0,
+                               weight: far ? .regular : .semibold)
     }
 
     /// 邻句：实色次文字（白封面模型约 5.5:1，过 4.5 线），
@@ -951,11 +1033,14 @@ struct PlayerView: View {
                         startPoint: .leading, endPoint: .trailing))
                         .frame(width: compact ? 62 : 74, height: compact ? 62 : 74)
                         .shadow(color: MP.pink.opacity(0.55), radius: 20, y: 6)
-                    // 加载/缓冲转圈；失败显示重试图标，不冒充可直接播放（P0-2）
-                    if player.currentDisplayState == .loading {
+                    // 加载/缓冲转圈；缓冲中可暂停，给暂停图标；
+                    // 失败显示重试图标，不冒充可直接播放（P0-2）
+                    if player.currentDisplayState == .loading, !player.isBuffering {
                         ProgressView().tint(MP.onGradient).scaleEffect(1.2)
                     } else {
-                        Image(systemName: player.currentDisplayState.playButtonSymbol)
+                        Image(systemName: player.currentDisplayState == .loading
+                              ? "pause.fill"
+                              : player.currentDisplayState.playButtonSymbol)
                             .font(.system(size: compact ? 25 : 30, weight: .bold))
                             .foregroundStyle(MP.onGradient)
                             .offset(x: player.currentDisplayState == .paused ? 2 : 0)
@@ -964,7 +1049,9 @@ struct PlayerView: View {
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
-            .accessibilityLabel(player.currentDisplayState.playButtonLabel)
+            .accessibilityLabel(
+                player.currentDisplayState == .loading && player.isBuffering
+                    ? "暂停" : player.currentDisplayState.playButtonLabel)
             Spacer()
             Button { player.next() } label: {
                 Image(systemName: "forward.fill").font(.system(size: 32)).foregroundStyle(.white)

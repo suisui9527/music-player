@@ -340,7 +340,7 @@ struct SourceImportHost<Content: View>: View {
             .disabled(downloading)
             Button("取消", role: .cancel) {}
         } message: {
-            Text("粘贴音源 JS 的直链，下载后会先让你确认它要访问的域名。")
+            Text("粘贴音源 JS 的直链，下载后会先让你确认它要访问的域名数量。")
         }
         .alert("确认导入这个音源？", isPresented: Binding(
             get: { pendingScript != nil },
