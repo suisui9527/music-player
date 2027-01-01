@@ -79,6 +79,7 @@ struct PlaylistDetailView: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openPlayer) private var openPlayer
     let playlistId: String
     @State private var showRename = false
     @State private var renameText = ""
@@ -156,7 +157,10 @@ struct PlaylistDetailView: View {
                         .listRowSeparator(.hidden)
                 } else {
                     ForEach(playlist.songs) { song in
-                        Button { player.play(song: song, in: playlist.songs) } label: {
+                        Button {
+                            player.play(song: song, in: playlist.songs)
+                            openPlayer()
+                        } label: {
                             SongRow(song: song)
                         }
                         .buttonStyle(PressScaleStyle())

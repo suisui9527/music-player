@@ -131,33 +131,28 @@ struct ContentView: View {
             HomeView(goSearch: { tab = 1 }, goSources: { tab = 2 }, goLibrary: { tab = 3 })
                 .tabItem { Label("首页", systemImage: "house.fill") }
                 .tag(0)
+                .safeAreaInset(edge: .bottom) { miniPlayerInset }
             SearchView()
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }
                 .tag(1)
+                .safeAreaInset(edge: .bottom) { miniPlayerInset }
             SourcesView()
                 .tabItem { Label("音源", systemImage: "puzzlepiece.extension.fill") }
                 .tag(2)
+                .safeAreaInset(edge: .bottom) { miniPlayerInset }
             LibraryView(goSearch: { tab = 1 })
                 .tabItem { Label("我的", systemImage: "person.fill") }
                 .tag(3)
+                .safeAreaInset(edge: .bottom) { miniPlayerInset }
         }
         .tint(MP.pink)
         .environment(\.goSearchTab, { tab = 1 })
         .environment(\.openPlayer, { showPlayer = true })
         .toolbarBackground(MP.bg.opacity(0.92), for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
-        .safeAreaInset(edge: .bottom) {
-            if player.current != nil {
-                MiniPlayer { showPlayer = true }
-                    .frame(maxWidth: MP.contentMaxWidth)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 50)
-                    .frame(maxWidth: .infinity)
-            }
-        }
         .sheet(isPresented: $showPlayer) { PlayerView().presentationDetents([.large]) }
         .overlay {
-            ToastOverlay(bottomPadding: player.current != nil ? 150 : 90)
+            ToastOverlay(bottomPadding: player.current != nil ? 168 : 90)
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: player.toast)
         .preferredColorScheme(.dark)
@@ -169,6 +164,23 @@ struct ContentView: View {
             // 数据损坏提示：原件已备份保留、禁止回写（S1）
             if !store.corruptedCollections.isEmpty {
                 player.showToast("检测到\(store.corruptedCollections.joined(separator: "、"))数据损坏，已保留原件不覆盖")
+            }
+        }
+    }
+
+    /// 迷你播放条：必须挂在每个 tab 内容的 safeAreaInset 里，不能挂在 TabView 层。
+    /// TabView 自身的安全区底边是屏幕底边，挂在那里的 inset 会压在底部栏上，
+    /// 下面那 50pt 留白在视觉上透明、点按上却盖住底部栏，播着歌时点「音源」
+    /// 等 tab 全无反应。挂在 tab 内容里，inset 底边就是底部栏顶边，天然不重叠，
+    /// 下面只留 4pt 间隙，不再需要 50pt 留白。
+    private var miniPlayerInset: some View {
+        Group {
+            if player.current != nil {
+                MiniPlayer { showPlayer = true }
+                    .frame(maxWidth: MP.contentMaxWidth)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
+                    .frame(maxWidth: .infinity)
             }
         }
     }
@@ -359,6 +371,7 @@ struct SongRow: View {
 struct HomeView: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
+    @Environment(\.openPlayer) private var openPlayer
     let goSearch: () -> Void
     let goSources: () -> Void
     let goLibrary: () -> Void
@@ -676,7 +689,10 @@ struct HomeView: View {
             }
             VStack(spacing: 2) {
                 ForEach(songs) { song in
-                    Button { player.play(song: song, in: playList) } label: {
+                    Button {
+                        player.play(song: song, in: playList)
+                        openPlayer()
+                    } label: {
                         SongRow(song: song)
                     }
                     .buttonStyle(PressScaleStyle())
@@ -745,6 +761,7 @@ struct HotChartView: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openPlayer) private var openPlayer
     @State private var songs: [Song] = []
     @State private var loading = false
     @State private var failed = false
@@ -780,7 +797,13 @@ struct HotChartView: View {
                                 .font(.caption).foregroundStyle(MP.textSecondary)
                             VStack(spacing: 2) {
                                 ForEach(songs) { song in
-                                    Button { player.play(song: song, in: songs) } label: {
+                                    Button {
+                                        player.play(song: song, in: songs)
+                                        // 本身是 sheet：先关掉本页，再弹播放页，
+                                        // 否则播放页 sheet 会被主题探索 sheet 挡住弹不出来
+                                        dismiss()
+                                        DispatchQueue.main.async { openPlayer() }
+                                    } label: {
                                         SongRow(song: song)
                                     }
                                     .buttonStyle(PressScaleStyle())
@@ -1274,6 +1297,7 @@ struct SourcesView: View {
 struct LibraryView: View {
     @EnvironmentObject var store: SourceStore
     @EnvironmentObject var player: Player
+    @Environment(\.openPlayer) private var openPlayer
     let goSearch: () -> Void
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
@@ -1584,7 +1608,10 @@ struct LibraryView: View {
                         }
                         .buttonStyle(PressScaleStyle())
                     } else {
-                        Button { player.play(song: song, in: songs) } label: {
+                        Button {
+                            player.play(song: song, in: songs)
+                            openPlayer()
+                        } label: {
                             SongRow(song: song)
                         }
                         .buttonStyle(PressScaleStyle())
