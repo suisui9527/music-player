@@ -32,16 +32,22 @@ enum MP {
 struct ArcMotif: View {
     var size: CGFloat = 64
     var body: some View {
+        // 64 画布统一（DESIGN-REVIEW5 §5.1.5）：外弧路径直径 60、描边 3，
+        // 含描边可见外径 63；内弧路径直径 42，径比 0.70；
+        // 缺口 36°、金点 -60°（压在外弧上）。
+        let outerD = size * 60 / 64
+        let innerD = size * 42 / 64
+        let dotR = outerD / 2
         ZStack {
             Circle().trim(from: 0.05, to: 0.95)
-                .stroke(MP.pink, style: StrokeStyle(lineWidth: max(2, size * 0.047), lineCap: .round))
-                .frame(width: size, height: size).rotationEffect(.degrees(-60))
+                .stroke(MP.pink, style: StrokeStyle(lineWidth: max(1, size * 3 / 64), lineCap: .round))
+                .frame(width: outerD, height: outerD).rotationEffect(.degrees(-60))
             Circle().trim(from: 0.05, to: 0.95)
                 .stroke(MP.textSecondary.opacity(0.7),
-                        style: StrokeStyle(lineWidth: max(1.5, size * 0.038), lineCap: .round))
-                .frame(width: size * 0.70, height: size * 0.70).rotationEffect(.degrees(-60))
+                        style: StrokeStyle(lineWidth: max(1, size * 2.4 / 64), lineCap: .round))
+                .frame(width: innerD, height: innerD).rotationEffect(.degrees(-60))
             Circle().fill(MP.gold).frame(width: size * 0.11, height: size * 0.11)
-                .offset(x: size * 0.25, y: -size * 0.433)
+                .offset(x: dotR * 0.5, y: -dotR * 0.866)
         }.frame(width: size, height: size).accessibilityHidden(true)
     }
 }
@@ -243,7 +249,6 @@ struct SongRow: View {
             if isFailed && !isCurrent {
                 TagPill(text: "暂无音源")
                     .fixedSize(horizontal: true, vertical: false)
-                    .opacity(0.65)
             }
             Button {
                 let was = store.isFavorite(song)
@@ -1651,10 +1656,15 @@ struct MiniPlayer: View {
                     Button { player.toggle() } label: {
                         ZStack {
                             Circle().fill(MP.pink).frame(width: 38, height: 38)
-                            if player.currentDisplayState == .loading {
+                            // 缓冲中可暂停，给暂停图标；纯解析（未缓冲）
+                            // 转圈且禁用，与播放页主键一致（DESIGN-REVIEW5 §5.1.2）
+                            if player.currentDisplayState == .loading,
+                               !player.isBuffering {
                                 ProgressView().tint(MP.onGradient).scaleEffect(0.8)
                             } else {
-                                Image(systemName: player.currentDisplayState.playButtonSymbol)
+                                Image(systemName: player.currentDisplayState == .loading
+                                      ? "pause.fill"
+                                      : player.currentDisplayState.playButtonSymbol)
                                     .font(.system(size: 15, weight: .bold))
                                     .foregroundStyle(MP.onGradient)
                                     .offset(x: player.currentDisplayState == .paused ? 1 : 0)
@@ -1663,7 +1673,11 @@ struct MiniPlayer: View {
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressScaleStyle())
-                    .accessibilityLabel(player.currentDisplayState.playButtonLabel)
+                    .accessibilityLabel(
+                        player.currentDisplayState == .loading && player.isBuffering
+                            ? "暂停" : player.currentDisplayState.playButtonLabel)
+                    .disabled(player.currentDisplayState == .loading
+                              && !player.isBuffering)
                     Button { player.next() } label: {
                         Image(systemName: "forward.fill").font(.title3)
                             .foregroundStyle(.white)

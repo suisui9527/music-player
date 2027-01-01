@@ -71,22 +71,34 @@ final class SourceStore: ObservableObject {
     }
 
     /// 原子写单个集合；该集合启动时解码失败则跳过，保住原件（S1）。
-    private func saveCollection<T: Encodable>(_ file: String, _ value: T) {
+    /// 返回是否实际写盘成功：编码/写盘失败不再静默吞掉，
+    /// 调用方（导入）据此决定是否报成功（DESIGN-REVIEW5 §5.1.3）。
+    @discardableResult
+    private func saveCollection<T: Encodable>(_ file: String, _ value: T) -> Bool {
         guard !loadFailedFiles.contains(file) else {
             NSLog("[MusicPlayer] %@ 启动时损坏，跳过回写保原件", file)
-            return
+            return false
         }
-        if let d = try? JSONEncoder().encode(value) {
-            try? d.write(to: baseDir.appendingPathComponent(file), options: .atomic)
+        do {
+            let data = try JSONEncoder().encode(value)
+            try data.write(to: baseDir.appendingPathComponent(file), options: .atomic)
+            return true
+        } catch {
+            NSLog("[MusicPlayer] %@ 保存失败: %@", file, error.localizedDescription)
+            return false
         }
     }
 
-    private func save() {
-        saveCollection("plugins.json", plugins)
-        saveCollection("favorites.json", favorites)
-        saveCollection("history.json", history)
-        saveCollection("playlists.json", playlists)
-        saveCollection("search-history.json", searchHistory)
+    /// 保存全部集合，返回是否全部写盘成功（每项都写，不因前一项失败跳过）。
+    @discardableResult
+    private func save() -> Bool {
+        [
+            saveCollection("plugins.json", plugins),
+            saveCollection("favorites.json", favorites),
+            saveCollection("history.json", history),
+            saveCollection("playlists.json", playlists),
+            saveCollection("search-history.json", searchHistory),
+        ].allSatisfy { $0 }
     }
 
     func saveHealth() {
@@ -175,7 +187,15 @@ final class SourceStore: ObservableObject {
                          atomically: true, encoding: .utf8)
         plugins.append(plugin)
         runtimes[plugin.id] = runtime
-        save()
+        // 清单写盘失败 = 本次导入未落盘：回滚内存与脚本文件并抛错，
+        // 调用方不得报成功、不得跳转（DESIGN-REVIEW5 §5.1.3）
+        guard save() else {
+            plugins.removeAll { $0.id == plugin.id }
+            runtimes.removeValue(forKey: plugin.id)
+            try? FileManager.default.removeItem(
+                at: scriptsDir.appendingPathComponent(plugin.id + ".js"))
+            throw SourceError.script("保存失败，请重试")
+        }
         return plugin
     }
 

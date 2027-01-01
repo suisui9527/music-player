@@ -87,6 +87,9 @@ final class Player: ObservableObject {
         let urlString: String
         let headers: [String: String]
         let lyrics: [LyricLine]
+        /// 预取歌词的原始返回：nil = 未取到（未知），"" = 明确空，
+        /// 与直取同一标准判定 emptyConfirmed（DESIGN-REVIEW5 §5.1.2）
+        let lyricRaw: String?
         let quality: String
         let sourceId: String
         let expiresAt: Date
@@ -104,9 +107,9 @@ final class Player: ObservableObject {
         queue.indices.contains(index) ? queue[index] : nil
     }
 
-    /// 视觉播放状态：只有真正播放才转盘/抬唱臂；解析加载中不转，
-    /// 避免用户以为已在播（DESIGN-REVIEW4 §5.1.2）
-    var visualPlaying: Bool { isPlaying }
+    /// 视觉播放状态：只有真正播放才转盘/抬唱臂；解析加载、缓冲等待
+    /// 都不转，避免切歌等待或缓冲时用户以为已在播（DESIGN-REVIEW5 §5.1.2）
+    var visualPlaying: Bool { isPlaying && !isBuffering && !isLoading }
 
     /// 当前曲的统一展示状态：加载/缓冲优先，其次失败（暂无音源），
     /// 再次播放，最后才是已暂停。停在失败曲目时 isPlaying=false，
@@ -136,6 +139,14 @@ final class Player: ObservableObject {
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.handleEnded() }
+        }
+        // 媒体装入后失败（解码/网络中断等）：写入失败态，不保留播放意图
+        NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime, object: nil, queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in
+                self?.handleMediaFailure(note.object as? AVPlayerItem)
+            }
         }
         // 缓冲判定：等待播放即「加载中」；手动暂停时状态为 paused，不误报
         timeControlObservation = avPlayer.observe(\.timeControlStatus,
@@ -200,9 +211,13 @@ final class Player: ObservableObject {
                              autoplay: Bool = true) async {
         guard let song = current else { isLoading = false; lyricsLoading = false; return }
         // 新曲选中即归属新曲：先递增代次、清旧词旧进度、置歌词加载中，
-        // 再进失败处理——旧词绝不留在新歌名下（DESIGN-REVIEW4 §5.1.2）
+        // 再进失败处理——旧词绝不留在新歌名下（DESIGN-REVIEW4 §5.1.2）。
+        // 切歌起点即停旧声、停转盘：旧曲的时间/唱片/播放意图不带到等待期。
         loadGeneration += 1
         let generation = loadGeneration
+        avPlayer.pause()
+        isPlaying = false
+        isBuffering = false
         isLoading = true
         currentTime = resumeAt
         duration = song.duration ?? 0
@@ -228,7 +243,8 @@ final class Player: ObservableObject {
                                   headers: hit.headers, store: store,
                                   runtime: runtime, generation: generation,
                                   resumeAt: resumeAt, autoplay: autoplay,
-                                  prefetchedLyrics: hit.lyrics)
+                                  prefetchedLyrics: hit.lyrics,
+                                  prefetchedLyricRaw: hit.lyricRaw)
                 failedKeys.remove(song.uniqueKey)
                 return
             } catch {
@@ -260,11 +276,23 @@ final class Player: ObservableObject {
         }
     }
 
+    /// 歌词状态判定（预取与直取同一标准）：只有脚本明确返回空字符串
+    /// 才算确认无词；取不到 / 无歌词方法 / 有内容但解析不出行一律未知。
+    static func lyricState(forRaw raw: String?, parsed: [LyricLine]) -> LyricState {
+        guard let raw else { return .unknown }
+        if parsed.isEmpty {
+            return raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? .emptyConfirmed : .unknown
+        }
+        return .available
+    }
+
     private func startPlayback(song: Song, urlString: String, headers: [String: String],
                                store: SourceStore, runtime: SourceRuntime,
                                generation: Int, resumeAt: Double = 0,
                                autoplay: Bool = true,
-                               prefetchedLyrics: [LyricLine]? = nil) throws {
+                               prefetchedLyrics: [LyricLine]? = nil,
+                               prefetchedLyricRaw: String? = nil) throws {
         guard let url = URL(string: urlString) else {
             throw SourceError.script("播放地址无效")
         }
@@ -294,7 +322,8 @@ final class Player: ObservableObject {
         updateNowPlaying(song: song)
         if let prefetchedLyrics {
             lyrics = prefetchedLyrics
-            lyricState = prefetchedLyrics.isEmpty ? .unknown : .available
+            lyricState = Self.lyricState(forRaw: prefetchedLyricRaw,
+                                         parsed: prefetchedLyrics)
             lyricsLoading = false
         } else {
             Task { @MainActor in
@@ -304,12 +333,7 @@ final class Player: ObservableObject {
                 if let lrc {
                     let parsed = LRCParser.parse(lrc)
                     lyrics = parsed
-                    // 只有明确返回空字符串才算确认无词；有内容但解析不出行
-                    // 是格式不明，仍是「暂未获取到歌词」
-                    lyricState = parsed.isEmpty
-                        ? (lrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                           ? .emptyConfirmed : .unknown)
-                        : .available
+                    lyricState = Self.lyricState(forRaw: lrc, parsed: parsed)
                 } else {
                     lyrics = []
                     lyricState = .unknown
@@ -345,7 +369,9 @@ final class Player: ObservableObject {
                     song: song, quality: qualitySnapshot) else { continue }
                 if Task.isCancelled || generation != preloadGeneration { return }
                 var lines: [LyricLine] = []
+                var lyricRaw: String?
                 if let lrc = await runtime.lyric(song: song) {
+                    lyricRaw = lrc
                     lines = LRCParser.parse(lrc)
                 }
                 if let cover = song.cover, let url = URL(string: cover) {
@@ -354,6 +380,7 @@ final class Player: ObservableObject {
                 if Task.isCancelled || generation != preloadGeneration { return }
                 preloadCache[song.uniqueKey] = PreloadEntry(
                     urlString: urlString, headers: headers, lyrics: lines,
+                    lyricRaw: lyricRaw,
                     quality: qualitySnapshot, sourceId: song.sourceId,
                     expiresAt: Date().addingTimeInterval(600))
                 // 顺手清过期项，缓存不膨胀
@@ -450,12 +477,37 @@ final class Player: ObservableObject {
             index = nextIndex()
             await loadCurrent(consecutiveSkips: consecutiveSkips + 1)
         } else {
+            // 停在失败曲目：卸下旧媒体，旧时间/旧声不再写回新曲，
+            // 也不保留播放意图；播放键即重试。
+            avPlayer.pause()
+            avPlayer.replaceCurrentItem(with: nil)
             isLoading = false
             lyricsLoading = false
+            currentTime = 0
+            duration = song.duration ?? 0
+            updateNowPlayingTime()
             showToast(consecutiveSkips >= 3
                 ? "连续多首暂无可用音源，已停止"
                 : "《\(song.title)》暂无可用音源")
         }
+    }
+
+    /// 媒体装入后播放失败（解码/网络中断等）：写入失败态，不保留播放意图；
+    /// 歌词保留（有词后失败仍可读），重试由播放键重新解析。
+    /// 只认当前条目：切歌途中旧条目的失败不碰新歌。
+    private func handleMediaFailure(_ item: AVPlayerItem?) {
+        guard let item, item == avPlayer.currentItem, let song = current else { return }
+        failedKeys.insert(song.uniqueKey)
+        avPlayer.pause()
+        avPlayer.replaceCurrentItem(with: nil)
+        isPlaying = false
+        isBuffering = false
+        isLoading = false
+        lyricsLoading = false
+        currentTime = 0
+        duration = song.duration ?? 0
+        updateNowPlayingTime()
+        showToast("《\(song.title)》播放失败")
     }
 
     private func nextIndex() -> Int {

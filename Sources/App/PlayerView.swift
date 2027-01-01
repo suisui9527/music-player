@@ -158,14 +158,41 @@ struct PlayerView: View {
     }
 
     /// 横屏（iPhone 横置 / iPad 横置）：左唱片+操作，右信息与控制。
-    /// 短屏先按实测高度预算：主题/辅助操作移到左栏唱片下方，盘可缩到 120pt，
-    /// 右栏先给歌词留足空间，歌词区不够时可滚动读完（DESIGN-REVIEW4 §5.1.1）
+    /// 歌词余量 = 总高 − 其余控件实测总高（顶栏按长歌名实测、操作行按
+    /// 单排/双排实宽判定、进度/控制/主题按固定最小高），取消固定扣 200pt；
+    /// 盘径上限按左栏实高反推，文字放大时操作行变双排、顶栏变高，盘再缩；
+    /// 左栏宽按音质/倒计时实宽分配，不跟盘径一起缩（DESIGN-REVIEW5 §5.1.1）
     private func landscapeLayout(width w: CGFloat, height h: CGFloat) -> some View {
         let short = h < 400
-        let disc = short
+        let vPad: CGFloat = 20          // .padding(.vertical, 10) 上下
+        let progressH: CGFloat = 52     // progress minHeight
+        let controlsH: CGFloat = 70     // compact：62 + 上下各 4
+        let themeH: CGFloat = 48        // themePicker 44 + 顶部 4
+        let actionWidths = measureActionWidths()
+        let twoRowW = max(actionWidths.row1, actionWidths.row2)
+        // 盘径上限：短屏左栏还要放操作行（按双排 94pt 保底算）与主题；
+        // 非短屏左栏只有唱片。320pt 双排+主题例：320-20-4-8-94-8-48=138pt
+        let discCap: CGFloat = short
+            ? h - vPad - 4 - 8 - 94 - (showLyrics ? 8 + themeH : 0)
+            : h - vPad - 4
+        let discPreferred = short
             ? max(120, min(h * 0.48, w * 0.32, 200))
             : max(160, min(h * 0.62, w * 0.36, 320))
-        let rightW = max(240, min(560, w - disc - 28 - 64))
+        let disc = max(80, min(discPreferred, discCap))
+        // 左栏宽：取盘径与双排操作行实宽的大者，保证音质/倒计时不被盘径压窄
+        let leftW = short
+            ? min(max(disc, twoRowW), max(disc, w - 240 - 28 - 64))
+            : disc
+        let rightW = max(240, min(560, w - leftW - 28 - 64))
+        // 顶栏实高：长歌名折到两行时比 44 高，按标题实测算
+        let headerH = measuredHeaderHeight(width: rightW)
+        // 操作行实高：按所在栏实宽判定单排 48pt / 双排 94pt
+        let actionH: CGFloat = actionWidths.single <= (short ? leftW : rightW) ? 48 : 94
+        // 歌词余量：短屏右栏只有顶栏/歌词/进度/控制；非短屏另扣操作行与主题
+        let lyricsH: CGFloat = short
+            ? h - vPad - headerH - 4 - progressH - controlsH
+            : h - vPad - headerH - 4 - actionH - progressH - controlsH
+                - (showLyrics ? themeH : 0)
         return HStack(alignment: .top, spacing: 28) {
             VStack(spacing: 8) {
                 discArea(diameter: disc, expand: false)
@@ -179,15 +206,14 @@ struct PlayerView: View {
                     if showLyrics { themePicker }
                 }
             }
-            .frame(width: disc)
+            .frame(width: leftW)
             VStack(spacing: 0) {
                 header
                 Spacer(minLength: 4)
                 if showLyrics {
-                    // 短屏先给歌词保底高度（右栏已扣顶栏/进度/控制），
                     // 槽位预算按此实测高度收邻句，不足时正文内部收句读完
-                    lyricsArea(width: w * 0.5)
-                        .frame(height: max(90, h - 200))
+                    lyricsArea(width: rightW, landscape: true)
+                        .frame(height: max(60, lyricsH))
                         .contentShape(Rectangle())
                         .onTapGesture { dismissSwipeHint(); withAnimation(.easeInOut(duration: 0.3)) { showLyrics = false } }
                         .gesture(swipeGesture)
@@ -211,6 +237,44 @@ struct PlayerView: View {
         .padding(.horizontal, 32)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 操作行实测宽（与渲染同一字体计量）：收藏/加歌单各 44，
+    /// 音质胶囊 = 图标 + 文字 + 两侧边距，倒计时 = 图标 + 剩余时间文字。
+    private struct ActionWidths { let single: CGFloat; let row1: CGFloat; let row2: CGFloat }
+
+    private func measureActionWidths() -> ActionWidths {
+        let captionSize = UIFont.preferredFont(forTextStyle: .caption1).pointSize
+        let qualityTextW = measuredTextSize(
+            player.quality, fontSize: captionSize, weight: .semibold,
+            tracking: 0, lineSpacing: 0, width: .greatestFiniteMagnitude).width
+        let qualityW = max(44, 20 + 4 + qualityTextW + 26)
+        var sleepW: CGFloat = 44
+        if player.sleepEndsAt != nil {
+            let timerTextW = measuredTextSize(
+                formatTime(player.sleepRemaining), fontSize: captionSize,
+                weight: .regular, tracking: 0, lineSpacing: 0,
+                width: .greatestFiniteMagnitude).width
+            sleepW = max(44, 20 + 3 + timerTextW)
+        }
+        // 单排：收藏 44 + 加歌单 44 + 间隔 8 + 音质 + 倒计时 + 队列 44 + 歌词 44
+        let single = 44 + 44 + 8 + qualityW + 2 + sleepW + 2 + 44 + 2 + 44
+        // 双排上行：收藏 + 加歌单 + 音质；下行：倒计时 + 队列 + 歌词
+        let row1 = 44 + 44 + 8 + qualityW
+        let row2 = sleepW + 2 + 44 + 2 + 44
+        return ActionWidths(single: single, row1: row1, row2: row2)
+    }
+
+    /// 顶栏实高：按钮 44 保底；长歌名折行时按标题实测行高 + 副行计
+    private func measuredHeaderHeight(width: CGFloat) -> CGFloat {
+        guard let song = player.current else { return 44 }
+        let titleSize = UIFont.preferredFont(forTextStyle: .headline).pointSize
+        let titleH = estimatedHeight(
+            song.title, fontSize: titleSize, width: max(1, width - 88),
+            maxLines: isAccessibilityType ? 3 : 2, lineSpacing: 0,
+            tracking: 0, weight: .semibold)
+        let subtitleH = UIFont.preferredFont(forTextStyle: .caption1).lineHeight
+        return max(44, titleH + 2 + subtitleH)
     }
 
 
@@ -419,14 +483,14 @@ struct PlayerView: View {
         .animation(.easeInOut(duration: 0.3), value: idx)
     }
 
-    /// 唱片下当前行预览，跟随主题并带逐字填充（高度固定 26，切换不跳版）；
+    /// 唱片下当前行预览，跟随主题并带逐字填充；
+    /// 遮罩与否按预览实宽实测行数决定：只有真正单行才逐字填充，
     /// 折行时整句高亮，不让矩形遮罩同时点亮两行左侧（§5.1.5）
     @ViewBuilder
     private func previewLine(_ text: String) -> some View {
         GeometryReader { geo in
             if lineProgress >= 1
-                || !isSingleLine(text, width: geo.size.width,
-                                 fontSize: previewFontSize()) {
+                || previewLineCount(text, width: geo.size.width) > 1 {
                 previewText(text, bright: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -436,6 +500,23 @@ struct PlayerView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+
+    /// 预览实际行数：与渲染同一字重/字距（极简 2pt），按预览实宽量高 ÷ 单行行高
+    private func previewLineCount(_ text: String, width: CGFloat) -> Int {
+        let fontSize = previewFontSize()
+        let weight: Font.Weight
+        let tracking: CGFloat
+        switch theme {
+        case .vivid: weight = .heavy; tracking = 0
+        case .classic: weight = .semibold; tracking = 0
+        case .minimal: weight = .light; tracking = 2
+        }
+        let size = measuredTextSize(text, fontSize: fontSize, weight: weight,
+                                    tracking: tracking, lineSpacing: 0,
+                                    width: max(width, 1))
+        let lineHeight = max(1, uiFont(size: fontSize, weight: weight).lineHeight)
+        return max(1, Int(ceil(size.height / lineHeight)))
     }
 
     private func previewFontSize() -> CGFloat {
@@ -510,7 +591,7 @@ struct PlayerView: View {
     // MARK: - 歌词（C 炫彩大字默认，A/B 可切换）
 
     @ViewBuilder
-    private func lyricsArea(width w: CGFloat) -> some View {
+    private func lyricsArea(width w: CGFloat, landscape: Bool = false) -> some View {
         if player.lyrics.isEmpty {
             if player.lyricsLoading {
                 VStack(spacing: 14) {
@@ -519,21 +600,21 @@ struct PlayerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                // 已知无词只留一句准确说明 + 一枚母题（EmptyState 自带），
-                // 不再叠封面缩图、不用“点任意处回唱片”类看词邀请（§5.1.5）
-                VStack(spacing: 0) {
-                    if player.current?.cover != nil {
-                        CoverThumb(cover: player.current?.cover,
-                                   size: max(120, min(w * 0.4, 180)), corner: 20)
-                            .shadow(color: MP.pink.opacity(0.5), radius: 34)
-                    }
-                    EmptyStateView(
-                        title: player.current?.title ?? "暂无歌词",
-                        detail: player.lyricState == .emptyConfirmed
-                            ? "暂无歌词" : "暂未获取到歌词")
+                // 已知无词只留一句准确说明 + 至多一枚母题（EmptyState 自带）：
+                // 顶栏已显示歌名，这里不再重复歌名、不叠封面缩图，
+                // 坏图也不再多一枚母题；横屏左栏已有唱片，右侧只留状态文字
+                let statusText = player.lyricState == .emptyConfirmed
+                    ? "暂无歌词" : "暂未获取到歌词"
+                if landscape {
+                    Text(statusText)
+                        .font(.subheadline).foregroundStyle(MP.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    EmptyStateView(title: statusText, detail: "")
+                        .frame(maxWidth: .infinity)
+                        .animation(.easeInOut(duration: 0.3), value: theme)
                 }
-                .frame(maxWidth: .infinity)
-                .animation(.easeInOut(duration: 0.3), value: theme)
             }
         } else {
             // 槽位按可用高度预算（P0-1）：先扣实际间距，再按估算行高
@@ -549,56 +630,78 @@ struct PlayerView: View {
                                          currentText: currentText, width: w,
                                          available: geo.size.height,
                                          textWidth: max(1, geo.size.width))
-                VStack(alignment: theme == .classic ? .leading : .center,
-                       spacing: layout.spacing) {
-                    if layout.showFar {
-                        neighborLine(idx - 2, far: true, width: w)
-                            .frame(minHeight: layout.farPrevSlot,
-                                   alignment: theme == .classic ? .leading : .center)
+                if layout.overflow > 0 {
+                    // 邻句收完、正文仍超高：纵向滚动读到末字。
+                    // 纵向拖动归 ScrollView，横向切歌仍走外层 swipeGesture；
+                    // 竖直滚动不误触切歌（DESIGN-REVIEW5 §5.1.1）
+                    ScrollView(.vertical, showsIndicators: true) {
+                        lyricLinesStack(idx: idx, isPrelude: isPrelude,
+                                        currentText: currentText, width: w,
+                                        layout: layout)
                     }
-                    if layout.showNear {
-                        neighborLine(idx - 1, far: false, width: w)
-                            .frame(minHeight: layout.nearPrevSlot,
-                                   alignment: theme == .classic ? .leading : .center)
-                    }
-                    Group {
-                        if isPrelude {
-                            // 前奏：不提前点亮首句，当前槽显示歌名
-                            Text(currentText)
-                                .font(.system(size: layout.currentSize, weight: .bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(3)
-                        } else {
-                            currentLine(currentText, width: w,
-                                        progress: lineProgress,
-                                        fontSize: layout.currentSize)
-                        }
-                    }
-                    .frame(minHeight: layout.currentSlot,
-                           alignment: theme == .classic ? .leading : .center)
-                    if layout.showNear {
-                        neighborLine(idx + 1, far: false, width: w)
-                            .frame(minHeight: layout.nearNextSlot,
-                                   alignment: theme == .classic ? .leading : .center)
-                    }
-                    if layout.showFar {
-                        neighborLine(idx + 2, far: true, width: w)
-                            .frame(minHeight: layout.farNextSlot,
-                                   alignment: theme == .classic ? .leading : .center)
-                    }
+                } else {
+                    lyricLinesStack(idx: idx, isPrelude: isPrelude,
+                                    currentText: currentText, width: w,
+                                    layout: layout)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity,
-                       alignment: theme == .classic ? .leading : .center)
-                .multilineTextAlignment(theme == .classic ? .leading : .center)
-                .animation(.easeInOut(duration: 0.35), value: idx)
-                .animation(.easeInOut(duration: 0.3), value: theme)
-                .animation(.easeInOut(duration: 0.35), value: layout.showFar)
-                .animation(.easeInOut(duration: 0.35), value: layout.showNear)
             }
         }
     }
 
-    /// 歌词槽位预算结果：保留几句邻词 + 每槽高度 + 当前句字号
+    /// 歌词行栈（当前句 + 保留的邻句），供正常排布与超高滚动共用
+    @ViewBuilder
+    private func lyricLinesStack(idx: Int, isPrelude: Bool, currentText: String,
+                                 width w: CGFloat, layout: LyricLayout) -> some View {
+        VStack(alignment: theme == .classic ? .leading : .center,
+               spacing: layout.spacing) {
+            if layout.showFar {
+                neighborLine(idx - 2, far: true, width: w)
+                    .frame(minHeight: layout.farPrevSlot,
+                           alignment: theme == .classic ? .leading : .center)
+            }
+            if layout.showNear {
+                neighborLine(idx - 1, far: false, width: w)
+                    .frame(minHeight: layout.nearPrevSlot,
+                           alignment: theme == .classic ? .leading : .center)
+            }
+            Group {
+                if isPrelude {
+                    // 前奏：不提前点亮首句，当前槽显示歌名
+                    Text(currentText)
+                        .font(.system(size: layout.currentSize, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(3)
+                } else {
+                    currentLine(currentText, width: w,
+                                progress: lineProgress,
+                                fontSize: layout.currentSize)
+                }
+            }
+            .frame(minHeight: layout.currentSlot,
+                   alignment: theme == .classic ? .leading : .center)
+            if layout.showNear {
+                neighborLine(idx + 1, far: false, width: w)
+                    .frame(minHeight: layout.nearNextSlot,
+                           alignment: theme == .classic ? .leading : .center)
+            }
+            if layout.showFar {
+                neighborLine(idx + 2, far: true, width: w)
+                    .frame(minHeight: layout.farNextSlot,
+                           alignment: theme == .classic ? .leading : .center)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: theme == .classic ? .leading : .center)
+        .multilineTextAlignment(theme == .classic ? .leading : .center)
+        .animation(.easeInOut(duration: 0.35), value: idx)
+        .animation(.easeInOut(duration: 0.3), value: theme)
+        .animation(.easeInOut(duration: 0.35), value: layout.showFar)
+        .animation(.easeInOut(duration: 0.35), value: layout.showNear)
+    }
+
+    /// 歌词槽位预算结果：保留几句邻词 + 每槽高度 + 当前句字号；
+    /// overflow > 0 表示邻句收完、字号收到 17pt 后正文仍超高，
+    /// 需纵向滚动读到末字
     private struct LyricLayout {
         let showFar: Bool
         let showNear: Bool
@@ -609,6 +712,7 @@ struct PlayerView: View {
         let currentSlot: CGFloat
         let nearNextSlot: CGFloat
         let farNextSlot: CGFloat
+        let overflow: CGFloat
     }
 
     /// 按可用高度预算槽位：扣实际间距，按估算行高先收远邻、再收近邻；
@@ -688,7 +792,9 @@ struct PlayerView: View {
             farNextSlot: slotHeight(estFarNext,
                                     desired: desiredNeighborSlot(estFarNext,
                                                                  available: available),
-                                    expand: expand))
+                                    expand: expand),
+            // 邻句收完仍超高：正文槽保持实测全高，由外层纵向滚动读完
+            overflow: max(0, estCurrent - available))
     }
 
     /// 邻句期望槽高（空间富余时扩张到此为止，与旧固定槽位同公式）
@@ -1052,6 +1158,8 @@ struct PlayerView: View {
             .accessibilityLabel(
                 player.currentDisplayState == .loading && player.isBuffering
                     ? "暂停" : player.currentDisplayState.playButtonLabel)
+            // 纯解析（未缓冲）不可操作：转圈且禁用，与迷你条一致
+            .disabled(player.currentDisplayState == .loading && !player.isBuffering)
             Spacer()
             Button { player.next() } label: {
                 Image(systemName: "forward.fill").font(.system(size: 32)).foregroundStyle(.white)

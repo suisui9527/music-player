@@ -299,6 +299,7 @@ struct SourceImportHost<Content: View>: View {
     @ViewBuilder let content: (SourceImportActions) -> Content
     @State private var showImporter = false
     @State private var showURLAlert = false
+    @State private var showConfirmAlert = false
     @State private var urlText = ""
     @State private var pendingScript: String?
     @State private var downloading = false
@@ -342,10 +343,7 @@ struct SourceImportHost<Content: View>: View {
         } message: {
             Text("粘贴音源 JS 的直链，下载后会先让你确认它要访问的域名数量。")
         }
-        .alert("确认导入这个音源？", isPresented: Binding(
-            get: { pendingScript != nil },
-            set: { if !$0 { pendingScript = nil } })
-        ) {
+        .alert("确认导入这个音源？", isPresented: $showConfirmAlert) {
             Button("导入并启用") { confirmImport() }
             Button("取消", role: .cancel) { pendingScript = nil }
         } message: {
@@ -362,6 +360,7 @@ struct SourceImportHost<Content: View>: View {
     private func validate(_ text: String) {
         if SourceStore.looksLikeSource(text) {
             pendingScript = text
+            showConfirmAlert = true
         } else {
             player.showToast("这不像音源 JS：没找到 LX 或 search/playUrl，请确认选的是音源文件")
         }
@@ -390,14 +389,16 @@ struct SourceImportHost<Content: View>: View {
 
     private func confirmImport() {
         guard let script = pendingScript else { return }
-        pendingScript = nil
         do {
             let plugin = try store.addPlugin(script: script)
+            pendingScript = nil
             player.showToast("已导入「\(plugin.name)」，去搜歌吧")
             // 明确的下一步：落到已有搜索 tab，不停在导入页
             goSearchTab()
         } catch {
-            player.showToast("导入失败：\(error.localizedDescription)")
+            // 保存失败：不报成功、不跳转，留在确认步骤，输入原样保留可直接重试
+            player.showToast("保存失败，请重试")
+            DispatchQueue.main.async { showConfirmAlert = true }
         }
     }
 }
