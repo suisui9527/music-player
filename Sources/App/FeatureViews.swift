@@ -15,6 +15,25 @@ extension EnvironmentValues {
     }
 }
 
+// MARK: - 点歌行打开播放页的动作（根视图注入）
+
+/// 搜索结果行点下后只调 player.play() 并不打开播放页：
+/// PlayerView 的 sheet 只由 ContentView 的 showPlayer 控制，
+/// 而 showPlayer 之前只有迷你播放条和 CI mock 能置位，
+/// 所以点歌只出声、迷你条出现，播放页永远不弹。
+/// 用环境值把「打开播放页」递给 SearchView，不动 Player.play()
+///（自动切歌/全部播放/随机播放都不应弹页）。
+private struct OpenPlayerKey: EnvironmentKey {
+    static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+    var openPlayer: () -> Void {
+        get { self[OpenPlayerKey.self] }
+        set { self[OpenPlayerKey.self] = newValue }
+    }
+}
+
 // MARK: - Toast 操作按钮（撤销等）
 
 /// 带可选操作按钮的 toast 层：根视图 / 播放页 / 队列页共用，

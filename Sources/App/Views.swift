@@ -143,6 +143,7 @@ struct ContentView: View {
         }
         .tint(MP.pink)
         .environment(\.goSearchTab, { tab = 1 })
+        .environment(\.openPlayer, { showPlayer = true })
         .toolbarBackground(MP.bg.opacity(0.92), for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
         .safeAreaInset(edge: .bottom) {
@@ -901,6 +902,7 @@ struct SearchView: View {
     @State private var searched = false
     @State private var lastQuery = ""
     @State private var inputNotice = false
+    @Environment(\.openPlayer) private var openPlayer
     @FocusState private var fieldFocused: Bool
 
     private let hotKeywords = ["周杰伦", "林俊杰", "邓紫棋", "陈奕迅", "Taylor Swift", "五月天"]
@@ -1040,7 +1042,7 @@ struct SearchView: View {
                     }
                 }
             }
-            Text("点任意一首开始播放")
+            Text("点任意一首打开播放页")
                 .font(.caption).foregroundStyle(MP.textSecondary)
             Spacer()
         }
@@ -1095,7 +1097,10 @@ struct SearchView: View {
                     }
                     VStack(spacing: 2) {
                         ForEach(results) { song in
-                            Button { player.play(song: song, in: results) } label: {
+                            Button {
+                                player.play(song: song, in: results)
+                                openPlayer()
+                            } label: {
                                 SongRow(song: song)
                             }
                             .buttonStyle(PressScaleStyle())
