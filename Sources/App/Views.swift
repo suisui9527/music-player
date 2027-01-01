@@ -1659,6 +1659,10 @@ struct MiniPlayer: View {
     let onTap: () -> Void
     @State private var showQueue = false
     @State private var pressed = false
+    /// 拖动进度条时的临时位置：拖动中只改显示，松手才 seek（与播放页 Slider 一致），
+    /// 避免拖动中反复调用 AVPlayer.seek。
+    @State private var scrubbing = false
+    @State private var scrubTime: Double = 0
 
     var body: some View {
         if let song = player.current {
@@ -1718,15 +1722,8 @@ struct MiniPlayer: View {
                     .buttonStyle(PressScaleStyle())
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(Color.white.opacity(0.12))
-                        Rectangle().fill(MP.gold)
-                            .frame(width: geo.size.width * progressFraction)
-                    }
-                }
-                .frame(height: 2.5)
+                .padding(.vertical, 7)
+                progressBar
             }
             .background(.ultraThinMaterial)
             .background(MP.bg.opacity(0.55))
@@ -1750,6 +1747,59 @@ struct MiniPlayer: View {
         }
     }
 
+    /// 迷你进度条：点按 / 拖动均 seek。
+    /// 之前这里只是一条 2.5pt 高、无手势的纯展示 Rectangle，点按会冒泡到整条
+    /// MiniPlayer 的 .onTapGesture，直接打开播放页，永远 seek 不了。
+    /// 修复：视觉仍是 2.5pt 细条，但命中区扩到 18pt 高；子视图的
+    /// DragGesture(minimumDistance: 0) 优先于父视图的 .onTapGesture，
+    /// 所以落在进度条上的触摸会 seek 而不是打开播放页，条外点按仍打开播放页。
+    /// minimumDistance: 0 让单纯点按也触发 onChanged/onEnded（点按即 seek）。
+    private var progressBar: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Color.white.opacity(0.12))
+                Rectangle().fill(MP.gold)
+                    .frame(width: geo.size.width * progressFraction)
+            }
+            .frame(height: 2.5)
+            .frame(maxHeight: .infinity, alignment: .center)
+            // 命中区是整个 18pt 高的条（contentShape 让透明区域也可点），
+            // 手势必须挂在 GeometryReader 闭包内，geo 才在作用域里。
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard player.duration > 0 else { return }
+                        scrubbing = true
+                        scrubTime = seekTime(for: value.location.x, width: geo.size.width)
+                    }
+                    .onEnded { value in
+                        guard player.duration > 0 else { return }
+                        player.seek(to: seekTime(for: value.location.x, width: geo.size.width))
+                        scrubbing = false
+                    }
+            )
+        }
+        .frame(height: 18)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("播放进度")
+        .accessibilityValue("\(formatTime(scrubbing ? scrubTime : player.currentTime)) / \(formatTime(player.duration))")
+        .accessibilityAdjustableAction { direction in
+            guard player.duration > 0 else { return }
+            switch direction {
+            case .increment: player.seek(to: min(player.currentTime + 10, player.duration))
+            case .decrement: player.seek(to: max(player.currentTime - 10, 0))
+            @unknown default: break
+            }
+        }
+    }
+
+    private func seekTime(for x: CGFloat, width: CGFloat) -> Double {
+        guard width > 0, player.duration > 0 else { return 0 }
+        let fraction = min(max(x / width, 0), 1)
+        return Double(fraction) * player.duration
+    }
+
     private var miniSubtitleColor: Color {
         switch player.currentDisplayState {
         case .unavailable: return MP.pink
@@ -1759,7 +1809,8 @@ struct MiniPlayer: View {
     }
 
     private var progressFraction: CGFloat {
+        let time = scrubbing ? scrubTime : player.currentTime
         guard player.duration > 0 else { return 0 }
-        return min(max(CGFloat(player.currentTime / player.duration), 0), 1)
+        return min(max(CGFloat(time / player.duration), 0), 1)
     }
 }
