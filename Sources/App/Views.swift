@@ -499,7 +499,7 @@ struct HomeView: View {
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("晶卫")
+                Text("静卫")
                     .font(.system(size: 27, weight: .heavy, design: .rounded))
                     .foregroundStyle(MP.textPrimary)
                     .lineLimit(1)
@@ -713,7 +713,7 @@ private var aboutCard: some View {
                 Image(systemName: "info.circle.fill").foregroundStyle(MP.pink)
                 Text("关于").font(.title3.weight(.bold))
             }
-            Text("晶卫 v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+            Text("静卫 v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
                 .font(.subheadline).foregroundStyle(.secondary)
             Link(destination: URL(string: "https://github.com/suisui9527/music-player")!) {
                 HStack {

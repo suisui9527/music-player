@@ -273,7 +273,7 @@ struct SettingsView: View {
             }
             Section("关于") {
                 HStack {
-                    Text("晶卫")
+                    Text("静卫")
                     Spacer()
                     Text(versionText).foregroundStyle(.secondary)
                 }
